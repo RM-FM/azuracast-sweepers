@@ -1,5 +1,18 @@
 # Release notes
 
+## Unreleased
+
+### Fixes
+
+- **Pre-roll after another transition's gap:** `sweepers.pre_roll(lead=…, new)` arms the
+  pre-roll planned for the incoming song to start `lead` seconds into a transition and
+  returns its song delay. The Ad Trigger add-on uses it, so a planned pre-roll now plays
+  after the trigger at an ad break instead of being reported as missed.
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Required** to load the changed module.
+
 ## 2.0.2 - 2026-11-10
 
 ### Fixes

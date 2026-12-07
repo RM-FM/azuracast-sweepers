@@ -22,7 +22,8 @@ parser.add_argument('--scenario', choices=['normal', 'skip', 'live', 'live-switc
                                           'before-jingle', 'computed-autocue', 'provided-autocue', 'station-autocue',
                                           'amplify-off', 'replaygain', 'arrange', 'reverb',
                                           'plan-retry', 'plan-lost-response', 'heartbeat-outage',
-                                          'reverb-pending', 'reverb-skip', 'pre-roll', 'independent-spacing'], default='normal')
+                                          'reverb-pending', 'reverb-skip', 'pre-roll', 'pre-roll-lead',
+                                          'independent-spacing'], default='normal')
 parser.add_argument('--runtime', type=Path, required=True)
 args = parser.parse_args()
 plugin = Path(__file__).resolve().parents[1]
@@ -33,6 +34,9 @@ spacing = args.scenario in ('spacing', 'playlist-spacing', 'independent-spacing'
 autocue = args.scenario in ('computed-autocue', 'provided-autocue', 'station-autocue', 'amplify-off', 'replaygain')
 short_tracks = spacing or autocue or args.scenario in ('hot-enable', 'arrange', 'heartbeat-outage')
 warmup_duration = .5 if autocue else .1
+pre_roll = args.scenario in ('pre-roll', 'pre-roll-lead')
+# The ad trigger's break: the pre-roll starts this long after the crossfade begins.
+lead = 1.5 if args.scenario == 'pre-roll-lead' else 0.
 
 
 def tone(path, hz, duration, silence_before=0., silence_after=0.):
@@ -54,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
     root = Path(temporary)
     tone(root / 'song.wav', 440, 1.2 if short_tracks else 8)
     tone(root / 'sweeper.wav', 880, .5 if short_tracks else 2)
-    if args.scenario == 'pre-roll':
+    if pre_roll:
         tone(root / 'previous.wav', 220, 8)
         tone(root / 'pre-roll.wav', 880, 4)
     # A sweeper file with leading and trailing silence, for AutoCue measurement.
@@ -83,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                 value = {'uri': f'annotate:liq_disable_autocue="true",liq_cue_in="0",liq_cue_out="{warmup_duration}":{root}/warmup.wav'}
             elif self.path == '/nextsong':
                 song_requests += 1
-                if args.scenario == 'pre-roll':
+                if pre_roll:
                     token, media_id, title, path = [('121', '10', 'Previous', root / 'previous.wav'),
                                                     ('123', '1', 'Song', root / 'song.wav')][min(song_requests, 2) - 1]
                     token = token if song_requests <= 2 else str(122 + song_requests)
@@ -108,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                         f'autocue_fade_in="0.00",autocue_fade_out="0.50"{amplify}:{root}/cued.wav')}]
             elif self.path == '/sweepers/plan':
                 token = json.loads(body)['token']
-                if args.scenario == 'pre-roll':
+                if pre_roll:
                     value = dict(token=token, jingle_id=9, revision=live_settings['revision'],
                                  uri=f'annotate:liq_cue_in="0",liq_cue_out="4",title="Sweeper":{root}/pre-roll.wav'
                                  if token == '123' else '',
@@ -191,12 +195,27 @@ def check_live() =
     end
 end
 radio.on_frame(synchronous=true, check_live)''' if live_switch else ''
-    if args.scenario == 'pre-roll':
+    if pre_roll:
         source_setup = 'settings.azuracast.default_cross := 2.'
         autodj_source = 'sweepers.enable_autodj(fallback([blank(duration=0.1)]))'
         mixer_source = 'mksafe(sweepers.mix(sweepers.apply_crossfade(radio)))'
-        shutdown_delay = 13.
-        heartbeat_line = 'thread.run(delay=12.6, {ignore(sweepers.heartbeat())})'
+        if lead:
+            # Mirrors the ad trigger's break: its gap first, then the pre-roll, then the song.
+            source_setup += f'''
+def lead_transition(old, new) =
+    delay = sweepers.pre_roll(lead={lead}, new)
+    fade_duration = settings.azuracast.default_fade()
+    (add(normalize=false, [
+        sequence([
+            blank(duration={lead} + delay),
+            fade.in(initial_metadata=new.metadata, duration=fade_duration, new.source)
+        ]),
+        fade.out(initial_metadata=old.metadata, duration=fade_duration, old.source)
+    ]) : source)
+end'''
+            mixer_source = 'mksafe(sweepers.mix(cross(duration=settings.azuracast.default_cross(), lead_transition, radio)))'
+        shutdown_delay = 13. + 2 * lead
+        heartbeat_line = f'thread.run(delay={12.6 + 2 * lead}, {{ignore(sweepers.heartbeat())}})'
         track_probe = ''
     else:
         source_setup = ''
@@ -235,19 +254,24 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         raise AssertionError(f'Liquidsoap failed; see .checks/playback-{args.scenario}.log')
     with wave.open(str(root / 'mix.wav')) as audio:
         assert audio.getframerate() == rate
-        raw = audio.readframes(rate * 15)
+        raw = audio.readframes(int(rate * (15 + 2 * lead)))
         samples = struct.unpack('<' + 'h' * (len(raw) // 2), raw)[::2]
     (plugin / '.checks' / f'playback-{args.scenario}.wav').write_bytes((root / 'mix.wav').read_bytes())
-    if args.scenario == 'pre-roll':
+    if pre_roll:
         def onset(hz):
-            return next((t / 100 for t in range(1300) if amplitude(samples, hz, t / 100, .02) > 1500), None)
+            return next((t / 100 for t in range(int((13. + lead) * 100)) if amplitude(samples, hz, t / 100, .02) > 1500), None)
         previous, sweeper, song = onset(220), onset(880), onset(440)
         assert None not in (previous, sweeper, song), ('Missing audio', previous, sweeper, song)
-        assert abs(sweeper - (previous + 6.)) < .25, ('Pre-roll must start where the crossfade begins', previous, sweeper)
+        assert abs(sweeper - (previous + 6. + lead)) < .25, \
+            ('Pre-roll must start where the crossfade begins, after any gap', previous, sweeper)
         assert 2.8 <= song - sweeper <= 3.05, ('The song must start song_delay after its sweeper', sweeper, song)
         assert amplitude(samples, 880, song + .5) > 1500, 'The sweeper must continue over the song intro'
         assert amplitude(samples, 220, sweeper + .5) < amplitude(samples, 220, previous + 1.) * .8, \
             'The outgoing song must be ducked under the pre-roll'
+        if lead:
+            assert max(amplitude(samples, 880, previous + 6. + t / 10) for t in range(0, 12)) < 100, \
+                'The pre-roll must not play during the gap'
+            assert 'Pre-roll sweeper for queue 123 starts in 1.5 s' in result.stdout, 'Delayed pre-roll not logged'
         assert amplitude(samples, 440, song + .4) < amplitude(samples, 440, song + 2.) * .8, \
             'The song intro must stay ducked until the handover'
         tracks = [line for line in result.stdout.splitlines() if line.startswith('SONG_METADATA')]
@@ -263,7 +287,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
             ('Song start not reported with its sweeper', reported)
         assert 2.7 < started[0]['at'] - played[0]['at'] < 3.4, ('Events must follow the audio', played, started)
         assert not any(e['event'] == 'release' and e['token'] == '123' and e['detail'] for e in reported), reported
-        print('Pre-roll rendered: the song starts after its sweeper at the crossfade.')
+        print('Pre-roll rendered: the song starts after its sweeper' + (' after the gap.' if lead else ' at the crossfade.'))
         raise SystemExit(0)
     onset = next(t / 100 for t in range(500) if amplitude(samples, 440, t / 100, .02) > 3000)
     normal = amplitude(samples, 440, onset + .5)

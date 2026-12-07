@@ -551,19 +551,21 @@ end
 
 %include "sidechain.liq"
 
-# Starts a pre-roll sweeper where the crossfade begins and delays the song by its planned song_delay.
-def sweepers.transition(old, new) =
+# Arms the pre-roll sweeper planned for the incoming song to start `lead` seconds from now and returns
+# its song_delay: how long after that the song has to start. 0. means no pre-roll plays here.
+# Other transitions (the ad trigger's break) call this to keep the pre-roll after their own gap.
+def sweepers.pre_roll(~lead=0., new) =
     token = new.metadata["sq_id"]
     planned = token != "" and list.assoc.mem(token, sweepers.plans())
     song_delay = if planned then list.assoc(token, sweepers.plans()).song_delay else 0. end
     if song_delay <= 0. or azuracast.to_live() or azuracast.live_enabled() or not sweepers.current(token) or
         null.defined(sweepers.pending()) or sweepers.jingles.is_ready() or
         sweepers.applies(sweepers.spacing(new.metadata).reason, token) != "" then
-        (azuracast.live_aware_crossfade_impl(old, new) : source)
+        0.
     else
         p = list.assoc(token, sweepers.plans())
         now = sweepers.now()
-        started = now()
+        started = now() + max(0., lead)
         sweepers.notify("release", sweepers.active())
         sweepers.active := ""
         sweepers.reset := false
@@ -572,7 +574,21 @@ def sweepers.transition(old, new) =
         sweepers.pre_rolled := token
         sweepers.pre_rolled_jingle := p.jingle_id
         sweepers.pre_rolled_counts := p.counts_spacing
-        log(label="sweepers", "Pre-roll sweeper started for queue #{token}; the song follows after #{song_delay} s")
+        if lead > 0. then
+            log(label="sweepers", "Pre-roll sweeper for queue #{token} starts in #{lead} s; the song follows #{song_delay} s later")
+        else
+            log(label="sweepers", "Pre-roll sweeper started for queue #{token}; the song follows after #{song_delay} s")
+        end
+        song_delay
+    end
+end
+
+# Starts a pre-roll sweeper where the crossfade begins and delays the song by its planned song_delay.
+def sweepers.transition(old, new) =
+    song_delay = sweepers.pre_roll(new)
+    if song_delay <= 0. then
+        (azuracast.live_aware_crossfade_impl(old, new) : source)
+    else
         fade_duration = settings.azuracast.default_fade()
         (add(normalize=false, [
             sequence([
