@@ -139,6 +139,7 @@ final readonly class PanelController
         $directory = $station->getRadioConfigDir();
         $data = $this->state->update($directory, static function (array $data) use ($settings): array {
             $data['settings'] = $settings->toArray();
+            $data['settings_saved_at'] = time();
 
             return $data;
         });

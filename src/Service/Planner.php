@@ -230,8 +230,10 @@ final readonly class Planner
                 $jingle = $candidate['jingle'];
                 $timing = $candidate['timing'];
                 $fit = $candidate['fit'];
-                $uri = 'annotate:liq_disable_autocue="true",liq_cue_in="' . $timing->cueIn
-                    . '",liq_cue_out="' . $timing->cueOut . '":media:' . ltrim($jingle->path, '/');
+                // The module prefixes its already loaded copy of the sweeper with these annotations.
+                $annotations = 'annotate:liq_disable_autocue="true",liq_cue_in="' . $timing->cueIn
+                    . '",liq_cue_out="' . $timing->cueOut . '":';
+                $uri = $annotations . 'media:' . ltrim($jingle->path, '/');
                 $result = [
                     'token' => $token,
                     'route_key' => $route->key,
@@ -242,6 +244,7 @@ final readonly class Planner
                     'jingle_id' => $jingle->id,
                     'revision' => $settings->revision(),
                     'uri' => $uri,
+                    'annotations' => $annotations,
                     ...$fit,
                     'gain' => 10 ** ($timing->gainDb / 20) * $settings->jingleGain,
                     'duck_gain' => 10 ** ($settings->duckDb / 20),
@@ -285,8 +288,13 @@ final readonly class Planner
      * @return array{settings: Settings, blocked: list<string>, played: list<array{media_id: int, at: float}>}
      *     played lists sweepers first confirmed audible by these events.
      */
-    public function heartbeat(Station $station, array $tokens, array $events, mixed $version = null): array
-    {
+    public function heartbeat(
+        Station $station,
+        array $tokens,
+        array $events,
+        mixed $version = null,
+        mixed $revision = null
+    ): array {
         if (count($tokens) > 16 || count($events) > 128) {
             throw new InvalidArgumentException('Too many reservation events.');
         }
@@ -296,16 +304,23 @@ final readonly class Planner
             $tokens,
             $events,
             $version,
+            $revision,
             $sharedTracks,
             &$played
         ): array {
+            $revision = is_string($revision) ? substr($revision, 0, 64) : null;
             // Proves the module is running; limited to one state write per 30 seconds.
             if (
                 is_string($version) && $version !== ''
                 && (($data['heartbeat']['version'] ?? null) !== $version
+                    || ($data['heartbeat']['revision'] ?? null) !== $revision
                     || time() - (int)($data['heartbeat']['at'] ?? 0) >= 30)
             ) {
-                $data['heartbeat'] = ['at' => time(), 'version' => substr($version, 0, 64)];
+                $data['heartbeat'] = [
+                    'at' => time(),
+                    'version' => substr($version, 0, 64),
+                    ...($revision === null ? [] : ['revision' => $revision]),
+                ];
             }
             foreach ($events as $event) {
                 if (!is_array($event)) {

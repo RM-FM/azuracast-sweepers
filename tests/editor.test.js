@@ -1017,6 +1017,23 @@ test("restart button restarts only Liquidsoap through AzuraCast's backend API af
     }
 });
 
+test("settings that never reached Liquidsoap are reported without offering a restart", async () => {
+    moduleState = { state: "settings", message: "This station still uses earlier sweeper settings." };
+    restartInfo = { url: "/api/station/1/backend/restart", csrf: "api-token" };
+    const app = createApp(App, { base: "/sweepers/1", csrf: "session-token" });
+    app.mount(document.querySelector("#app"));
+    try {
+        await settle();
+        const status = document.querySelector('[data-module-status="settings"]');
+        assert.match(status?.textContent ?? "", /earlier sweeper settings/);
+        assert.equal(status.querySelector("button"), null, "A restart would not deliver the settings either");
+    } finally {
+        app.unmount();
+        restartInfo = null;
+        moduleState = { state: "active", message: "The sweeper module is loaded and active on this station." };
+    }
+});
+
 test("settings show the installed version and newer releases with their restart requirement", async () => {
     const app = createApp(App, { base: "/sweepers/1", csrf: "session-token" });
     app.mount(document.querySelector("#app"));

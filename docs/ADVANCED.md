@@ -88,7 +88,14 @@ Only a changed Liquidsoap module requires one broadcasting restart per station;
 comments and blank lines do not count toward its code fingerprint. Settings
 offers **Restart Broadcasting** to users with Broadcasting permission.
 An older-module warning means the running station has not yet loaded the
-installed module; it does not by itself mean the module is inactive.
+installed module; it does not by itself mean the module is inactive. Restarting
+Liquidsoap outside AzuraCast (for example with `supervisorctl`) loads the new module
+but keeps the version recorded in the generated configuration, so the warning stays
+until the next **Restart Broadcasting**.
+
+Liquidsoap fetches saved settings with its heartbeat every five seconds, without a
+restart. If it reports older settings for more than 30 seconds after saving, Settings
+says so; see [Saved settings do not apply](#saved-settings-do-not-apply).
 
 Run manual PHP maintenance inside the web container with
 `docker compose exec -T --user azuracast web php`, not as root. The plugin keeps
@@ -380,6 +387,18 @@ manual cue points and cached annotations. Song cue-in is taken into account.
 The sweeper's handover, not its file end, must fit the intro; its tail may continue
 into the song.
 
+Each sweeper is loaded once in the background, when Liquidsoap starts and whenever
+its file or cue points change; plans then play the loaded file. On remote storage such
+as S3, AzuraCast downloads each sweeper once, and the module keeps its own copy in a
+directory named `azuracast-sweepers-…` in Liquidsoap's temporary directory (`/tmp`
+unless `TMPDIR` is set). The copy is removed 30 minutes after its sweeper changes and
+the directory when Liquidsoap stops, so preparing a song never waits for a sweeper
+download. A copy that disappears is loaded again. A sweeper that fails to load is
+retried after 1, 2, 4 … minutes, at most hourly. If a song itself takes longer than half of AzuraCast's
+request timeout (`settings.azuracast.request_timeout`, 20 seconds by default) to load,
+it gets no sweeper so that it is handed over without further delay; the Playback
+Timeline shows this as a missed sweeper.
+
 No AutoCue configuration change is needed. Resolved metadata can come from manual
 settings, AzuraCast's built-in AutoCue or an external integration such as Moonbase.
 Only when a **sweeper** lacks a complete cue-in/out pair does the plugin use
@@ -486,6 +505,13 @@ docker compose restart web
 **Restarting `web` interrupts broadcasting on all stations in that container.**
 Rename the file back and restart `web` to enable it again.
 
+### Saved settings do not apply
+
+Settings warns when the station still uses earlier sweeper settings. Liquidsoap then
+fails to fetch them from the plugin, usually because AzuraCast answers too slowly.
+Its log shows the cause after `Live settings refresh failed` or
+`API sweepers/heartbeat`. Sweepers keep running with the earlier settings meanwhile.
+
 ### "Possible source leak" in the Liquidsoap log
 
 Liquidsoap logs `There are currently N sources, possible source leak!` whenever the
@@ -527,7 +553,7 @@ playlist repositories, duplicate prevention, queue and rotation entities with
 minimal station/library fixtures. Never point integration tests at a station database.
 
 CI tests pushes to `develop` and pull requests against AzuraCast Stable and Rolling
-images running Liquidsoap 2.4.6, using the runtime extracted from each image.
+images running Liquidsoap 2.4 (2.4.6 or later), using the runtime extracted from each image.
 The fast checks (PHP lint, phpcs, unit tests, Node tests, build, setup workflow,
 Liquidsoap type and spacing checks) run on every push. The slow suites run only
 when their inputs change: the playback scenarios and fail-safe check for

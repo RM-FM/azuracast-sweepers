@@ -4,7 +4,8 @@ Plays short station sweepers over song intros in the AzuraCast AutoDJ: the sweep
 ends right where the vocals start, and the music ducks under the voice.
 
 Works with AzuraCast stable (0.24, Liquidsoap 2.4)
-and rolling releases with Liquidsoap 2.5.
+and rolling releases with Liquidsoap 2.4 or 2.5, with station media on local or
+remote storage such as S3.
 
 > [!TIP]
 > Hear it in action on any [RadioMonster.FM](https://www.radiomonster.fm) station.

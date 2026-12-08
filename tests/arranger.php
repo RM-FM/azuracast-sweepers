@@ -607,6 +607,11 @@ namespace {
                 && $heartbeat['blocked'] === [],
             'Listener requests ignore the upcoming-jingle rule by default and tell the module to skip song spacing.'
         );
+        $check(
+            str_starts_with($payload['annotations'], 'annotate:') && str_ends_with($payload['annotations'], ':')
+                && str_starts_with($payload['uri'], $payload['annotations'] . 'media:'),
+            'A plan names its cue annotations apart from the media, so the module can play its loaded copy.'
+        );
         $queue->context = ['playlist_id' => 1, 'request_id' => null];
         $state->update($directory, static fn(): array => ['settings' => $routed->toArray()]);
         $planner->plan($station, 21, '401', 0, 180, $measurements);
@@ -645,7 +650,7 @@ namespace {
             $heartbeat['played'] === [] && $state->read($directory)['history'][77] > microtime(true) - 5,
             'A linked jingle start updates the shared rotation history and is not reported as a sweeper play.'
         );
-        echo "18 longest-fit, spacing and link planner checks passed.\n";
+        echo "19 longest-fit, spacing and link planner checks passed.\n";
     } finally {
         foreach (glob($directory . '/*') as $path) {
             unlink($path);

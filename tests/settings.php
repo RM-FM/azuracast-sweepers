@@ -475,6 +475,20 @@ namespace {
         expect(Module::status($heartbeat($now - 20, Module::version()), $now)['state'] === 'active', 'Running.');
         expect(Module::status($heartbeat($now - 20, 'older'), $now)['state'] === 'outdated', 'Update needs a restart.');
         expect(Module::status($heartbeat($now - 600, Module::version()), $now)['state'] === 'restart', 'Stopped.');
+        $revision = Settings::fromArray([])->revision();
+        $running = static fn(string $revision, int $savedAt): array => [
+            'heartbeat' => ['at' => $now - 20, 'version' => Module::version(), 'revision' => $revision],
+            'settings_saved_at' => $savedAt,
+        ];
+        expect(Module::status($running($revision, $now - 600), $now)['state'] === 'active', 'Settings applied.');
+        expect(
+            Module::status($running('earlier', $now - 600), $now)['state'] === 'settings',
+            'Settings that never reach Liquidsoap are reported.'
+        );
+        expect(
+            Module::status($running('earlier', $now - 5), $now)['state'] === 'active',
+            'Freshly saved settings get time to apply.'
+        );
         expect(Module::rollback(['radio = custom(radio)']) === null, 'Nothing to roll back.');
         foreach (["# custom", "# custom\n\ncustom_value = 1\n", "# custom\r\ncustom_value = 1"] as $custom) {
             $event = new WriteLiquidsoapConfiguration($station, writeToDisk: false);

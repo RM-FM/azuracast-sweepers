@@ -112,7 +112,7 @@ expect(counters == (sweepers.songs_since_jingle(), sweepers.songs_since_sweeper(
 
 def independent_plan(token, counts) =
     (token, {
-        source=source.fail(), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0.,
+        source=source.fail(), request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0.,
         follow_spacing=false, counts_spacing=counts
     })
 end
@@ -135,7 +135,7 @@ expect(not sweepers.current("51"), "A queued jingle cancels that song's plan")
 expect(sweepers.current("52"), "Other plans remain valid")
 blocked_overlay = source.fail()
 sweepers.plans := [("51", {
-    source=blocked_overlay, ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
+    source=blocked_overlay, request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
 })]
 sweepers.pending := {source=blocked_overlay, due=1., duck_end=2., token="51"}
 ignore(sweepers.next_overlay())
@@ -145,7 +145,7 @@ sweepers.blocked := []
 
 overlay = source.fail()
 sweepers.plans := [("31", {
-    source=overlay, ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
+    source=overlay, request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
 })]
 sweepers.pending := {source=overlay, due=1., duck_end=2., token="31"}
 test_configure(enabled=false)
