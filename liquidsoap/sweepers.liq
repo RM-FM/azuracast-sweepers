@@ -18,6 +18,9 @@ let sweepers.events = ref([])
 let sweepers.measurements = ref([])
 let sweepers.catalog = ref([])
 let sweepers.attempted = ref([])
+let sweepers.files = ref([])
+let sweepers.retired = ref([])
+let sweepers.cache_dir = ref("")
 let sweepers.catalog_at = ref(-60.)
 let sweepers.started = ref(false)
 let sweepers.settings = ref({
@@ -117,6 +120,10 @@ def sweepers.notify(~detail="", ~jingle_id=0, ~offset=0., ~metadata=[], event, t
             end
         end
         sweepers.event(jingle_id=jingle_id, offset=offset, event, token, detail, metadata)
+        # Once the overlay has started, request.once owns its request and destroys it after playback.
+        if event == "release" and token != sweepers.active() and list.assoc.mem(token, sweepers.plans()) then
+            request.destroy(list.assoc(token, sweepers.plans()).request)
+        end
         sweepers.atomic(fun () -> sweepers.plans := list.assoc.remove(token, sweepers.plans()))
     end
 end
@@ -251,6 +258,80 @@ def sweepers.compute_autocue(m, filename) =
     end
 end
 
+# Plans may still play a retired copy until their song has started, so it outlives every queued song.
+let sweepers.retire_seconds = 1800.
+
+def sweepers.remove_copy(filename) =
+    try
+        file.remove(filename)
+    catch _ do
+        ()
+    end
+end
+
+# AzuraCast deletes and reuses its temporary downloads of remote media, so plans play an own copy.
+def sweepers.own_copy(filename) =
+    if sweepers.cache_dir() == "" then
+        dir = file.temp_dir("azuracast-sweepers-")
+        sweepers.cache_dir := dir
+        on_shutdown(fun () -> try file.rmdir(dir) catch _ do () end)
+    end
+    copy = file.temp(directory=sweepers.cache_dir(), "sweeper-", file.extension(filename))
+    try
+        file.copy(filename, copy)
+        copy
+    catch err do
+        sweepers.remove_copy(copy)
+        error.raise(err)
+    end
+end
+
+# A file that disappeared is measured and loaded again.
+def sweepers.file(jingle_id) =
+    files = list.filter(fun (f) -> f.media_id == jingle_id, sweepers.files())
+    if files == [] then
+        ""
+    elsif file.exists(list.hd(files).filename) then
+        list.hd(files).filename
+    else
+        identity = list.hd(files).identity
+        sweepers.atomic(fun () -> begin
+            sweepers.files := list.filter(fun (f) -> f.identity != identity, sweepers.files())
+            sweepers.measurements := list.filter(fun (m) -> m.identity != identity, sweepers.measurements())
+        end)
+        ""
+    end
+end
+
+def sweepers.retire_files(identities) =
+    now = time()
+    retired = list.filter(fun (f) -> f.owned and not list.mem(f.identity, identities), sweepers.files())
+    sweepers.files := list.filter(fun (f) -> list.mem(f.identity, identities), sweepers.files())
+    sweepers.retired := [...list.map(fun (f) -> (now, f.filename), retired), ...sweepers.retired()]
+    list.iter(fun (r) -> sweepers.remove_copy(snd(r)), list.filter(fun (r) -> now - fst(r) >= sweepers.retire_seconds, sweepers.retired()))
+    sweepers.retired := list.filter(fun (r) -> now - fst(r) < sweepers.retire_seconds, sweepers.retired())
+end
+
+# Failed sweepers are retried after 1, 2, 4 … minutes, at most hourly.
+def sweepers.retry_due(identity) =
+    if list.assoc.mem(identity, sweepers.attempted()) then
+        a = list.assoc(identity, sweepers.attempted())
+        time() - a.at >= a.delay
+    else
+        true
+    end
+end
+
+def sweepers.attempt(identity) =
+    wait =
+        if list.assoc.mem(identity, sweepers.attempted()) then
+            min(3600., 2. * list.assoc(identity, sweepers.attempted()).delay)
+        else
+            60.
+        end
+    sweepers.attempted := [(identity, {at=time(), delay=wait}), ...list.assoc.remove(identity, sweepers.attempted())]
+end
+
 def sweepers.refresh_catalog() =
     try
         # Settings changes reset catalog_at.
@@ -263,24 +344,28 @@ def sweepers.refresh_catalog() =
                 identities = list.map(fun (j) -> j.identity, jobs)
                 sweepers.measurements := list.filter(fun (m) -> list.mem(m.identity, identities), sweepers.measurements())
                 sweepers.attempted := list.filter(fun (a) -> list.mem(fst(a), identities), sweepers.attempted())
+                sweepers.retire_files(identities)
             end
         end
         missing = list.filter(fun (job) -> begin
             measured = list.exists(fun (m) -> m.identity == job.identity, sweepers.measurements())
-            attempted = list.assoc(default=0., job.identity, sweepers.attempted())
-            not measured and time() - attempted >= 60.
+            not measured and sweepers.retry_due(job.identity)
         end, sweepers.catalog())
         if missing != [] then
             job = list.hd(missing)
-            sweepers.attempted := [(job.identity, time()), ...list.assoc.remove(job.identity, sweepers.attempted())]
+            sweepers.attempt(job.identity)
             r = request.create(job.uri)
             try
-                if request.resolve(timeout=10., r) then
+                # Off the playback path, so a remote download may take as long as a song's.
+                if request.resolve(timeout=max(30., settings.azuracast.request_timeout()), r) then
+                    sweepers.attempted := list.assoc.remove(job.identity, sweepers.attempted())
                     resolved = request.metadata(r)
                     provided = ((resolved["liq_cue_in"] != "" or resolved["autocue_cue_in"] != "") and
                         (resolved["liq_cue_out"] != "" or resolved["autocue_cue_out"] != ""))
                     m = if provided then resolved else sweepers.compute_autocue(resolved, request.filename(r)) end
                     origin = if provided then "provided" elsif m["autocue_cue_out"] != "" then "computed" else "none" end
+                    owned = origin != "none" and resolved["temporary"] == "true"
+                    filename = if owned then sweepers.own_copy(request.filename(r)) else request.filename(r) end
                     if origin == "computed" then
                         loudness = if sweepers.fallback_loudness(resolved) then "normalized" else "unchanged" end
                         log(label="sweepers", "AutoCue computed for sweeper #{job.media_id}: AzuraCast supplied no cue values; loudness #{loudness} like songs")
@@ -300,6 +385,15 @@ def sweepers.refresh_catalog() =
                             autocue_fade_out=m["autocue_fade_out"]
                         }
                     }, ...sweepers.measurements()]
+                    if origin != "none" then
+                        sweepers.files := [
+                            {media_id=job.media_id, identity=job.identity, filename=filename, owned=owned},
+                            ...sweepers.files()
+                        ]
+                        sweepers.retire_files(list.map(fun (j) -> j.identity, sweepers.catalog()))
+                    end
+                else
+                    log(label="sweepers", "Sweeper #{job.media_id} could not be loaded; next attempt in #{list.assoc(job.identity, sweepers.attempted()).delay} s")
                 end
             catch err do
                 log(label="sweepers", "Catalogue item skipped: #{error.message(err)}")
@@ -312,12 +406,13 @@ def sweepers.refresh_catalog() =
     2.
 end
 
-def sweepers.heartbeat() =
+# Runs on its own thread, so it can wait longer than the calls on the next-song path.
+def sweepers.heartbeat(~timeout=5.) =
     events = list.rev(sweepers.events())
     tokens = list.map(fst, sweepers.plans())
     try
-        response = sweepers.api_call(timeout=2., "sweepers/heartbeat", json.stringify({
-            tokens=tokens, events=events, version=sweepers.version()
+        response = sweepers.api_call(timeout=timeout, "sweepers/heartbeat", json.stringify({
+            tokens=tokens, events=events, version=sweepers.version(), revision=sweepers.settings().revision
         }))
         if null.defined(response) then
             let json.parse (result : {
@@ -384,7 +479,7 @@ def sweepers.arrange() =
                 released = null.get(default=[], r?.released)
                 list.iter(fun (token) -> sweepers.notify("release", token), released)
                 if released != [] then
-                    ignore(sweepers.heartbeat())
+                    ignore(sweepers.heartbeat(timeout=2.))
                 end
                 moved = null.get(default="", r?.moved)
                 before = null.get(default="", r?.before)
@@ -404,12 +499,19 @@ def sweepers.next_song() =
     if null.defined(next) then
         r = null.get(next)
         try
+            loading = time()
             if sweepers.settings().enabled and request.resolve(timeout=settings.azuracast.request_timeout(), r) then
                 m = request.metadata(r)
                 token = m["sq_id"]
                 cue_in = float_of_string(default=0., m["liq_cue_in"])
-                if token != "" and m["media_id"] != "" and not sweepers.is_jingle(m) and
-                    not list.assoc.mem(token, sweepers.plans()) then
+                loaded = time() - loading
+                planning = token != "" and m["media_id"] != "" and not sweepers.is_jingle(m) and
+                    not list.assoc.mem(token, sweepers.plans())
+                # A song this slow to load means AzuraCast is overloaded; planning would delay it further.
+                if planning and loaded > settings.azuracast.request_timeout() / 2. then
+                    log(label="sweepers", "No sweeper planned for queue #{token}: the song took #{string.float(decimal_places=1, loaded)} s to load")
+                    sweepers.notify(detail="slow_song", "release", token)
+                elsif planning then
                     measurements = sweepers.measurements()
                     cue_out = float_of_string(default=float_of_string(default=0., m["duration"]), m["liq_cue_out"])
                     transition = float_of_string(default=cue_out, m["liq_cross_start_next"])
@@ -428,41 +530,41 @@ def sweepers.next_song() =
                     end
                     if null.defined(response()) then
                         let json.parse (p : {
-                            token: string, jingle_id?: int, uri: string, offset: float, song_delay?: float,
-                            follow_spacing?: bool, counts_for_spacing?: bool,
+                            token: string, jingle_id?: int, uri: string, annotations?: string, offset: float,
+                            song_delay?: float, follow_spacing?: bool, counts_for_spacing?: bool,
                             duck_duration: float, gain: float, duck_gain: float, reverb?: float, length?: float
                         }) = null.get(response())
                         ready = ref(false)
+                        annotations = null.get(default="", p?.annotations)
+                        cached = sweepers.file(null.get(default=0, p?.jingle_id))
+                        uri = if annotations == "" then p.uri elsif cached != "" then annotations ^ cached else "" end
+                        jr = request.create(resolve_metadata=false, uri)
                         overlay = source.fail()
                         overlay =
-                            if p.uri != "" and sweepers.current(p.token) then
-                                jr = request.create(resolve_metadata=false, p.uri)
-                                if request.resolve(timeout=1., jr) then
-                                    ready := true
-                                    s = amplify(override=null, p.gain, request.once(jr))
-                                    s.on_track(synchronous=true, fun (_) -> begin
-                                        if sweepers.active() == p.token then
-                                            sweepers.notify(
-                                                jingle_id=null.get(default=0, p?.jingle_id),
-                                                offset=p.offset, metadata=m, "played", p.token
-                                            )
-                                        else
-                                            log(level=2, label="sweepers", "Inactive sweeper source started for queue #{p.token}")
-                                        end
-                                    end)
-                                    reverb = null.get(default=0., p?.reverb)
-                                    length = null.get(default=0., p?.length)
-                                    if reverb > 0. and length > 0. then sweepers.reverb(reverb, length, s) else s end
-                                else
-                                    request.destroy(jr)
-                                    sweepers.notify(detail="unavailable", "release", p.token)
-                                    overlay
-                                end
-                            elsif p.uri != "" then
+                            if p.uri == "" then
+                                overlay
+                            elsif not sweepers.current(p.token) then
                                 sweepers.notify(detail=sweepers.stale_reason(p.token), "release", p.token)
                                 overlay
-                            else
+                            elsif uri == "" or not request.resolve(timeout=1., jr) then
+                                sweepers.notify(detail="unavailable", "release", p.token)
                                 overlay
+                            else
+                                ready := true
+                                s = amplify(override=null, p.gain, request.once(jr))
+                                s.on_track(synchronous=true, fun (_) -> begin
+                                    if sweepers.active() == p.token then
+                                        sweepers.notify(
+                                            jingle_id=null.get(default=0, p?.jingle_id),
+                                            offset=p.offset, metadata=m, "played", p.token
+                                        )
+                                    else
+                                        log(level=2, label="sweepers", "Inactive sweeper source started for queue #{p.token}")
+                                    end
+                                end)
+                                reverb = null.get(default=0., p?.reverb)
+                                length = null.get(default=0., p?.length)
+                                if reverb > 0. and length > 0. then sweepers.reverb(reverb, length, s) else s end
                             end
                         if ready() and sweepers.current(p.token) then
                             song_delay = max(0., null.get(default=0., p?.song_delay))
@@ -473,14 +575,18 @@ def sweepers.next_song() =
                             end
                             list.iter(fun (entry) -> sweepers.notify("release", fst(entry)), list.slice(offset=15, sweepers.plans()))
                             plan = {
-                                source=overlay, ready=true, offset=p.offset, jingle_id=null.get(default=0, p?.jingle_id),
+                                source=overlay, request=jr, ready=true, offset=p.offset,
+                                jingle_id=null.get(default=0, p?.jingle_id),
                                 duration=p.duck_duration, duck_gain=p.duck_gain, song_delay=song_delay,
                                 follow_spacing=null.get(default=true, p?.follow_spacing),
                                 counts_spacing=null.get(default=true, p?.counts_for_spacing)
                             }
                             sweepers.atomic(fun () -> sweepers.plans := [(token, plan), ...list.assoc.remove(token, sweepers.plans())])
-                        elsif ready() then
-                            sweepers.notify(detail=sweepers.stale_reason(p.token), "release", p.token)
+                        else
+                            request.destroy(jr)
+                            if ready() then
+                                sweepers.notify(detail=sweepers.stale_reason(p.token), "release", p.token)
+                            end
                         end
                     else
                         sweepers.notify(detail="error", "release", token)
@@ -501,7 +607,7 @@ def sweepers.enable_autodj(s) =
     if not sweepers.started() then
         sweepers.started := true
         thread.run.recurrent(fast=false, sweepers.refresh_catalog)
-        thread.run.recurrent(fast=false, sweepers.heartbeat)
+        thread.run.recurrent(fast=false, fun () -> sweepers.heartbeat())
     end
     dynamic = request.dynamic(
         id="next_song",
@@ -551,19 +657,21 @@ end
 
 %include "sidechain.liq"
 
-# Starts a pre-roll sweeper where the crossfade begins and delays the song by its planned song_delay.
-def sweepers.transition(old, new) =
+# Arms the pre-roll sweeper planned for the incoming song to start `lead` seconds from now and returns
+# its song_delay: how long after that the song has to start. 0. means no pre-roll plays here.
+# Other transitions (the ad trigger's break) call this to keep the pre-roll after their own gap.
+def sweepers.pre_roll(~lead=0., new) =
     token = new.metadata["sq_id"]
     planned = token != "" and list.assoc.mem(token, sweepers.plans())
     song_delay = if planned then list.assoc(token, sweepers.plans()).song_delay else 0. end
     if song_delay <= 0. or azuracast.to_live() or azuracast.live_enabled() or not sweepers.current(token) or
         null.defined(sweepers.pending()) or sweepers.jingles.is_ready() or
         sweepers.applies(sweepers.spacing(new.metadata).reason, token) != "" then
-        (azuracast.live_aware_crossfade_impl(old, new) : source)
+        0.
     else
         p = list.assoc(token, sweepers.plans())
         now = sweepers.now()
-        started = now()
+        started = now() + max(0., lead)
         sweepers.notify("release", sweepers.active())
         sweepers.active := ""
         sweepers.reset := false
@@ -572,7 +680,21 @@ def sweepers.transition(old, new) =
         sweepers.pre_rolled := token
         sweepers.pre_rolled_jingle := p.jingle_id
         sweepers.pre_rolled_counts := p.counts_spacing
-        log(label="sweepers", "Pre-roll sweeper started for queue #{token}; the song follows after #{song_delay} s")
+        if lead > 0. then
+            log(label="sweepers", "Pre-roll sweeper for queue #{token} starts in #{lead} s; the song follows #{song_delay} s later")
+        else
+            log(label="sweepers", "Pre-roll sweeper started for queue #{token}; the song follows after #{song_delay} s")
+        end
+        song_delay
+    end
+end
+
+# Starts a pre-roll sweeper where the crossfade begins and delays the song by its planned song_delay.
+def sweepers.transition(old, new) =
+    song_delay = sweepers.pre_roll(new)
+    if song_delay <= 0. then
+        (azuracast.live_aware_crossfade_impl(old, new) : source)
+    else
         fade_duration = settings.azuracast.default_fade()
         (add(normalize=false, [
             sequence([

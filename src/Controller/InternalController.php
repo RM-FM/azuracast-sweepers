@@ -179,7 +179,8 @@ final readonly class InternalController
             $station,
             $body['tokens'] ?? [],
             $body['events'] ?? [],
-            $body['version'] ?? null
+            $body['version'] ?? null,
+            $body['revision'] ?? null
         );
         $settings = $result['settings'];
         $this->syncLinks($station, fn(int $deadline) => $this->linkSync->releaseMarks($station, $deadline), 1.0);

@@ -47,6 +47,11 @@ namespace {
         check(count($state->read($directory)['log']) === 1, 'A repeated playback event is recorded once.');
         $planner->heartbeat($station, [], [['event' => 'release', 'token' => '123']]);
         check($state->read($directory)['plans'] === [], 'Release frees a reserved sweeper.');
+        $planner->heartbeat($station, [], [], 'module', 'running-revision');
+        check(
+            ($state->read($directory)['heartbeat']['revision'] ?? null) === 'running-revision',
+            'The heartbeat records the settings revision Liquidsoap runs.'
+        );
         $state->update($directory, static fn() => $seed(time() - 1));
         $planner->heartbeat($station, ['123'], []);
         check($state->read($directory)['plans'] === [], 'Expired leases cannot be revived.');

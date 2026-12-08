@@ -1,5 +1,38 @@
 # Release notes
 
+## 2.1.0 - 2026-12-08
+
+### Features
+
+- **Remote storage:** stations with media on remote storage such as S3 are supported
+  (#26). Each sweeper is downloaded once in the background and played from the
+  module's own copy, so preparing a song never waits for a sweeper download and
+  AzuraCast is not asked to fetch sweepers again for every song. Sweepers that fail
+  to load are retried with growing pauses.
+- **Pre-roll after other transitions:** `sweepers.pre_roll(lead=…, new)` lets another
+  plugin's transition, such as an ad break with its own gap, keep the pre-roll planned
+  for the incoming song instead of dropping it.
+
+### Fixes
+
+- Sweepers that were planned but did not play are released in Liquidsoap, which ends
+  the growing request count behind `possible request leak` warnings.
+- A song that takes longer than half of AzuraCast's request timeout to load gets no
+  sweeper, so it is handed over without further delay; the Playback Timeline names
+  the reason.
+
+### Improvements
+
+- Settings warns when the station still uses earlier sweeper settings because
+  Liquidsoap could not fetch the saved ones (#24). The settings fetch waits up to five
+  seconds instead of two.
+- Compatible with Liquidsoap 2.4.7, which current AzuraCast rolling releases use (#28).
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Required**; the Liquidsoap module changed.
+  Update as described in the README, then restart broadcasting once per station.
+
 ## 2.0.2 - 2026-11-10
 
 ### Fixes

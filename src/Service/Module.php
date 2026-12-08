@@ -18,6 +18,8 @@ final class Module
     private const string LOAD = 'sweepers.load(';
     // Heartbeats are recorded at most every 30 s and sent every 5 s.
     private const int ACTIVE_SECONDS = 90;
+    // Heartbeats apply saved settings within seconds; only a lasting difference is reported.
+    private const int SETTINGS_SECONDS = 30;
     // Raw-file hashes reported by stations started before version() ignored comments.
     private const array EQUIVALENT = ['8d4ccec460ff' => ['dc51bce33df9', 'a1fea449701c']];
 
@@ -124,6 +126,19 @@ final class Module
         $module = $data['module'] ?? null;
         $recent = is_array($heartbeat) && $now - (int)($heartbeat['at'] ?? 0) <= self::ACTIVE_SECONDS;
         if ($recent && self::running((string)($heartbeat['version'] ?? ''))) {
+            $running = $heartbeat['revision'] ?? null;
+            if (
+                is_string($running) && $running !== Settings::fromArray($data['settings'] ?? [])->revision()
+                && $now - (int)($data['settings_saved_at'] ?? 0) >= self::SETTINGS_SECONDS
+            ) {
+                return [
+                    'state' => 'settings',
+                    'message' => 'This station still uses earlier sweeper settings: Liquidsoap has not received the '
+                        . 'saved ones. Its log names the cause after "Live settings refresh failed" or "API '
+                        . 'sweepers/heartbeat".',
+                ];
+            }
+
             return ['state' => 'active', 'message' => 'The sweeper module is loaded and active on this station.'];
         }
         if ($recent) {

@@ -762,6 +762,7 @@ const reasons = {
     skipped: "Song ended or was skipped before the sweeper",
     settings: "Cancelled by a settings change",
     unavailable: "Sweeper could not be loaded",
+    slow_song: "Song took too long to load; no sweeper planned",
     error: "Planning error",
     not_planned: "No planning decision recorded",
 };
