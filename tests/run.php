@@ -572,6 +572,33 @@ $song = static fn(int $id, bool $sent = false, int $media = 0, array $extra = []
 $due = ['songs_since_jingle' => 5, 'songs_since_sweeper' => 5, 'previous_song' => true, 'previous_clear' => true];
 $gapSettings = new Settings(playlistIds: [9], songsAfterJingle: 1, songsAfterSweeper: 1);
 $intros = static fn(int ...$ids): Closure => static fn(int $media): bool => in_array($media, $ids, true);
+$alternating = [
+    $song(30, true, extra: ['planned' => true]),
+    $song(31, true, extra: ['is_jingle' => true]),
+    $song(32, true),
+    $song(33, true, extra: ['playlist_id' => 8]),
+    $song(34, true, extra: ['planned' => true]),
+];
+foreach ([0 => ['30', '34'], 1 => ['30', '34'], 2 => ['30']] as $spacing => $expected) {
+    check(
+        Arrangement::playing(
+            $alternating,
+            $due,
+            new Settings(jinglePlaylistIds: [8], songsAfterJingle: 0, songsAfterSweeper: $spacing)
+        ) === $expected,
+        'Alternating songs and jingles respect the post-sweeper song gap.'
+    );
+}
+check(
+    Arrangement::choose(
+        [$song(31, true, extra: ['is_jingle' => true]), $song(32), $song(33)],
+        ['songs_since_jingle' => 0, 'songs_since_sweeper' => 0, 'previous_song' => true, 'previous_clear' => true],
+        new Settings(songsAfterJingle: 0, songsAfterSweeper: 1),
+        3,
+        $intros(33)
+    ) === [32, 33],
+    'A clear song before a jingle counts when choosing a replacement.'
+);
 check(
     Arrangement::choose([$song(21), $song(22), $song(23)], $due, $gapSettings, 3, $intros(23)) === [21, 23],
     'A due sweeper on a song without intro moves the first later song with one forward.'

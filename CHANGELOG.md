@@ -1,5 +1,15 @@
 # Release notes
 
+## 2.1.1 - Pending
+
+### Fixes
+
+- Songs separated by recognized jingles count towards the spacing after a sweeper.
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Required**; the Liquidsoap module changed.
+
 ## 2.1.0 - 2026-12-08
 
 ### Features
