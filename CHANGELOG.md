@@ -1,5 +1,18 @@
 # Release notes
 
+## 2.1.1 - 2026-12-10
+
+### Fixes
+
+- With jingle recognition on, songs separated by recognized jingles count towards the
+  spacing after a sweeper, so rotations that alternate songs and jingles get sweepers
+  again (#24).
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Required**; the Liquidsoap module changed.
+  Update as described in the README, then restart broadcasting once per station.
+
 ## 2.1.0 - 2026-12-08
 
 ### Features
