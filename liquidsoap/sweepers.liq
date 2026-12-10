@@ -145,7 +145,7 @@ def sweepers.spacing(m) =
         else sweepers.songs_since_jingle() end
     since_sweeper =
         if not is_song and not is_jingle then 0
-        elsif is_song and sweepers.previous_clear() then min(1000, sweepers.songs_since_sweeper() + 1)
+        elsif sweepers.previous_clear() then min(1000, sweepers.songs_since_sweeper() + 1)
         else sweepers.songs_since_sweeper() end
     s = sweepers.settings()
     reason =
