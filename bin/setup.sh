@@ -35,12 +35,15 @@ trap cleanup EXIT
 status 'Checking installation...\n'
 
 ask_detector=false
+check_only=false
+usage="Usage: bash bin/setup.sh [--detector | --check] (run after cloning or pulling the plugin)."
 case "${1:-}" in
     '') ;;
     --detector) ask_detector=true ;;
-    *) fail "Usage: bash bin/setup.sh [--detector] (run after cloning or pulling the plugin)." ;;
+    --check) check_only=true ;;
+    *) fail "$usage" ;;
 esac
-[[ $# -le 1 ]] || fail "Usage: bash bin/setup.sh [--detector] (run after cloning or pulling the plugin)."
+[[ $# -le 1 ]] || fail "$usage"
 [[ "$plugin_dir" == "$azuracast_dir/plugins/azuracast-sweepers" ]] ||
     fail "Keep this checkout at AZURACAST_DIR/plugins/azuracast-sweepers."
 [[ -f "$azuracast_dir/docker-compose.yml" ]] || fail "AzuraCast docker-compose.yml not found."
@@ -58,6 +61,38 @@ docker compose config --quiet || fail "The current Compose configuration is inva
 services=$(docker compose config --services)
 grep -Fxq web <<< "$services" ||
     fail "Expected AzuraCast service 'web' not found. No files were changed; custom service names require manual setup."
+
+container=$(docker compose ps -a -q web)
+running=false
+recreate=true
+if [[ -n "$container" ]]; then
+    running=$(docker inspect --format '{{.State.Running}}' "$container")
+    mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$container" |
+        while read -r mount_source mount_target mount_rw; do
+            printf '%s %s %s\n' "$(readlink -f "$mount_source" || printf '%s' "$mount_source")" "$mount_target" "$mount_rw"
+        done)
+    environment=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container")
+    if [[ "$running" == true ]] &&
+        grep -Fxq "$plugin_dir /var/azuracast/www/plugins/azuracast-sweepers false" <<< "$mounts" &&
+        grep -Fxq 'AZURACAST_PLUGIN_MODE=true' <<< "$environment" &&
+        grep -Fxq 'COMPOSER_PLUGIN_MODE=true' <<< "$environment"; then
+        recreate=false
+    fi
+fi
+
+if $check_only; then
+    if $recreate; then
+        status 'Applying the plugin needs AzuraCast to be recreated, which interrupts broadcasting.\n'
+        rm -f "$log"
+        exit 3
+    fi
+    status 'The plugin can be updated without interrupting broadcasting.\n'
+    exit 0
+fi
+# Without a terminal nothing is changed when applying would interrupt broadcasting.
+if $recreate && [[ ! -t 0 ]]; then
+    fail "Interactive confirmation is required: AzuraCast must be recreated, which interrupts broadcasting. No files were changed; run bash bin/setup.sh in a terminal."
+fi
 
 work=$(mktemp -d "$azuracast_dir/.sweepers-setup.XXXXXX")
 had_override=false
@@ -95,24 +130,6 @@ if ! $had_override || ! cmp -s "$override" "$work/docker-compose.override.yml"; 
     mv "$work/docker-compose.override.yml" "$override"
 fi
 
-container=$(docker compose ps -a -q web)
-running=false
-recreate=true
-if [[ -n "$container" ]]; then
-    running=$(docker inspect --format '{{.State.Running}}' "$container")
-    mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$container" |
-        while read -r mount_source mount_target mount_rw; do
-            printf '%s %s %s\n' "$(readlink -f "$mount_source" || printf '%s' "$mount_source")" "$mount_target" "$mount_rw"
-        done)
-    environment=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container")
-    if [[ "$running" == true ]] &&
-        grep -Fxq "$plugin_dir /var/azuracast/www/plugins/azuracast-sweepers false" <<< "$mounts" &&
-        grep -Fxq 'AZURACAST_PLUGIN_MODE=true' <<< "$environment" &&
-        grep -Fxq 'COMPOSER_PLUGIN_MODE=true' <<< "$environment"; then
-        recreate=false
-    fi
-fi
-
 # A stopped or missing stack must start completely; web alone cannot run without its dependencies.
 if [[ "$running" == true ]]; then
     up_command=(docker compose up -d --no-deps web)
@@ -125,9 +142,6 @@ if $recreate; then
         status 'WARNING: This interrupts broadcasting on all stations in this container.\n'
     else
         status '\nAzuraCast is not running. All services will be started to load the plugin.\n'
-    fi
-    if [[ ! -t 0 ]]; then
-        fail "Interactive confirmation is required. Run: cd \"$azuracast_dir\" && ${up_command[*]}"
     fi
     status 'Apply now? [y/N] '
     read -r answer || answer=""
