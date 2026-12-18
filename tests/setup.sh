@@ -99,6 +99,22 @@ if TEST_AZURACAST_PLUGIN_MODE_MISSING=true bash "$setup" < /dev/null > "$work/re
 fi
 grep -q 'Interactive confirmation is required' "$work/result"
 ! grep -q 'compose up' "$TEST_ROOT/commands"
+cp "$TEST_ROOT/docker-compose.override.yml" "$work/before-unattended"
+backups=$(find "$TEST_ROOT" -name '*.sweepers-backup.*' | wc -l)
+: > "$TEST_ROOT/commands"
+if TEST_STALE=true bash "$setup" < /dev/null > "$work/result" 2>&1; then echo 'Noninteractive recreation unexpectedly accepted' >&2; exit 1; fi
+grep -q 'No files were changed' "$work/result"
+cmp "$TEST_ROOT/docker-compose.override.yml" "$work/before-unattended"
+[[ $(find "$TEST_ROOT" -name '*.sweepers-backup.*' | wc -l) == "$backups" ]]
+! grep -q '^run ' "$TEST_ROOT/commands"
+bash "$setup" --check < /dev/null > "$work/result"
+grep -q 'without interrupting broadcasting' "$work/result"
+check=0
+TEST_AZURACAST_PLUGIN_MODE_MISSING=true bash "$setup" --check < /dev/null > "$work/result" 2>&1 || check=$?
+[[ $check == 3 ]]
+grep -q 'interrupts broadcasting' "$work/result"
+cmp "$TEST_ROOT/docker-compose.override.yml" "$work/before-unattended"
+! grep -qE '^run |supervisorctl|compose up' "$TEST_ROOT/commands"
 if command -v script >/dev/null; then
     printf 'n\n' | TEST_RECREATE=true script -qec "bash '$setup'" /dev/null > "$work/result"
     grep -q 'Prepared only; NOT applied' "$work/result"

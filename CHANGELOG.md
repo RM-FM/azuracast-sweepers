@@ -1,5 +1,22 @@
 # Release notes
 
+## 2.2.0 - Pending
+
+### Features
+
+- **Automatic updates:** `bin/update.sh` installs the newest release unattended, for
+  example from a systemd timer. It never interrupts broadcasting, confirms the version
+  AzuraCast reports and says whether broadcasting needs a restart.
+
+### Fixes
+
+- Setup without a terminal no longer changes the Compose override when applying it
+  would interrupt broadcasting.
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Not required**; the Liquidsoap module and generated configuration are unchanged.
+
 ## 2.1.2 - 2026-12-18
 
 ### Fixes
