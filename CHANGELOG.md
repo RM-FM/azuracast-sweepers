@@ -1,5 +1,15 @@
 # Release notes
 
+## 2.1.2 - 2026-12-18
+
+### Fixes
+
+- Update frontend build and test dependencies to address reported security advisories.
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Not required**; the Liquidsoap module and generated configuration are unchanged.
+
 ## 2.1.1 - 2026-12-10
 
 ### Fixes
