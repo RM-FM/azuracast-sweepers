@@ -31,7 +31,8 @@ rate = 44100
 live_switch = args.scenario.startswith('live-switch')
 takeover_delay = 1.6 if args.scenario == 'live-switch' else .8
 spacing = args.scenario in ('spacing', 'playlist-spacing', 'independent-spacing')
-autocue = args.scenario in ('computed-autocue', 'provided-autocue', 'station-autocue', 'amplify-off', 'replaygain')
+uncached = args.scenario in ('computed-autocue', 'station-autocue')
+autocue = uncached or args.scenario in ('provided-autocue', 'amplify-off', 'replaygain')
 remote = args.scenario == 'remote-media'
 slow_song = args.scenario == 'slow-song'
 short_tracks = spacing or autocue or remote or slow_song or args.scenario in ('hot-enable', 'arrange', 'heartbeat-outage')
@@ -105,13 +106,15 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                     media = 'remote:' if slow_song and token == '123' else ''
                     value = {'uri': f'annotate:liq_disable_autocue="true",sq_id="{token}",{jingle}media_id="1",liq_cue_in="0",liq_cue_out="{duration}":{media}{root}/song.wav'}
             elif self.path == '/sweepers/catalog':
-                time.sleep(0 if remote else 1.5)
+                if not (remote or autocue):
+                    time.sleep(1.5)
                 value = []
                 if remote:
                     value = [{'media_id': 9, 'identity': 'remote',
                               'uri': f'annotate:liq_cue_in="0",liq_cue_out="0.5":remote:{root}/sweeper.wav'}]
-                elif args.scenario in ('computed-autocue', 'station-autocue'):
-                    value = [{'media_id': 9, 'identity': 'cued', 'uri': f'{root}/cued.wav'}]
+                elif uncached:
+                    cache_key = 'annotate:azuracast_cache_key="9_1":' if args.scenario == 'station-autocue' else ''
+                    value = [{'media_id': 9, 'identity': 'cued', 'uri': f'{cache_key}{root}/cued.wav'}]
                 elif autocue:
                     amplify = '' if args.scenario == 'replaygain' else ',liq_amplify="-3.00 dB"'
                     value = [{'media_id': 9, 'identity': 'cued', 'uri': (
@@ -202,10 +205,18 @@ thread.run(delay=8., fun () -> begin
     list.iter(file.remove, file.ls(absolute=true, sweepers.cache_dir()))
     print("CACHE_CLEARED")
 end)'''
-    station = {'station-autocue': 'settings.azuracast.compute_autocue := true',
+    station = {'station-autocue': 'settings.azuracast.compute_autocue := true\nsettings.autocue.internal.lufs_target := -24.',
+               'provided-autocue': 'settings.azuracast.compute_autocue := true',
                'amplify-off': 'settings.azuracast.apply_amplify := false',
                'replaygain': 'enable_replaygain_metadata()',
                'slow-song': 'settings.azuracast.request_timeout := 2.'}.get(args.scenario, '')
+    helper_environment = root / 'helper-environment'
+    helper_setup = f'''environment.set("SWEEPERS_STATION", "inherited")
+file.write(perms=0o755, data="#!/bin/sh
+printf %s \\"$SWEEPERS_STATION\\" > {helper_environment}
+exec #{{liquidsoap.executable}} \\"$@\\"
+", {json.dumps(str(root / 'helper'))})
+let liquidsoap.executable = {json.dumps(str(root / 'helper'))}''' if uncached else ''
     live_source = '''live_ready = ref(false)
 live = source.available(sine(1320.), {live_ready()})''' if live_switch else ''
     live_fallback = '''radio_without_live = radio
@@ -252,18 +263,24 @@ def lead_transition(old, new) =
     ]) : source)
 end'''
             mixer_source = 'mksafe(sweepers.mix(cross(duration=settings.azuracast.default_cross(), lead_transition, radio)))'
-        shutdown_delay = 13. + 2 * lead
-        heartbeat_line = f'thread.run(delay={12.6 + 2 * lead}, {{ignore(sweepers.heartbeat())}})'
+        # The first song can start several seconds late.
+        shutdown_delay = 17. + 2 * lead
+        heartbeat_line = f'thread.run(delay={shutdown_delay - .4}, {{ignore(sweepers.heartbeat())}})'
         track_probe = ''
     else:
         source_setup = ''
         autodj_source = 'sweepers.enable_autodj(fallback([blank(duration=0.1)]))'
         mixer_source = 'sweepers.mix(radio)'
-        shutdown_delay = 18. if remote else 7.
+        # A cold Liquidsoap cache delays the AutoCue analysis by several seconds.
+        shutdown_delay = 18. if remote or uncached else 7.
+        if spacing or args.scenario == 'hot-enable':
+            # Allow for five complete tracks or a late first song after the AutoDJ startup blank.
+            shutdown_delay = 12.
         heartbeat_line = f'thread.run(delay={shutdown_delay - .4}, {{ignore(sweepers.heartbeat())}})'
         track_probe = ''
     script.write_text(f'''settings.init.allow_root := true
 %include {json.dumps(str(args.runtime.resolve() / 'azuracast.liq'))}
+{helper_setup}
 %include {json.dumps(str(plugin / 'liquidsoap/sweepers.liq'))}
 {remote_protocol}
 {station}
@@ -290,7 +307,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
 
     leftover_caches = cache_dirs()
     result = subprocess.run([*shlex.split(args.liquidsoap), str(script)], stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, timeout=45)
+                            stderr=subprocess.STDOUT, text=True, timeout=60)
 
     def printed(tag):
         # Liquidsoap's own log lines can share a line with the script's output.
@@ -308,7 +325,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
     (plugin / '.checks' / f'playback-{args.scenario}.wav').write_bytes((root / 'mix.wav').read_bytes())
     if pre_roll:
         def onset(hz):
-            return next((t / 100 for t in range(int((13. + lead) * 100)) if amplitude(samples, hz, t / 100, .02) > 1500), None)
+            return next((t / 100 for t in range(int(len(samples) / rate * 100) - 2) if amplitude(samples, hz, t / 100, .02) > 1500), None)
         previous, sweeper, song = onset(220), onset(880), onset(440)
         if args.scenario == 'pre-roll-removed':
             assert 'Prepared sweeper file is missing' in result.stdout
@@ -461,7 +478,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         played = {e['token'] for e in events if e['event'] == 'played'}
         assert played, 'Enabling did not activate sweepers without a restart'
         assert not played.intersection({'123', '124'}), 'Disabled startup scheduled a sweeper'
-        assert max(amplitude(samples, 880, t / 10) for t in range(25, 60)) > 5000, 'Enabled sweeper inaudible'
+        assert max(amplitude(samples, 880, t / 10) for t in range(25, int(len(samples) / rate * 10) - 1)) > 5000, 'Enabled sweeper inaudible'
     elif args.scenario == 'hot-change':
         applied = result.stdout.find('Live settings applied: changed')
         started = result.stdout.find('Sweeper started for queue 123')
@@ -476,8 +493,12 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         if args.scenario == 'before-jingle':
             assert 'Sweeper cancelled: jingle queued' in result.stdout, 'Queued jingle cancellation not logged'
     elif autocue:
+        assert 'cannot be unified' not in result.stdout, 'AutoCue clock conflict'
+        assert 'Uncaught error' not in result.stdout, 'AutoCue worker failed'
         measured = [jingle for path, body, _ in calls if path == '/sweepers/plan' for jingle in body.get('jingles', [])]
         assert measured, ('The sweeper was never measured', result.stdout[-2000:])
+        if helper_environment.exists():
+            assert helper_environment.read_text() == 'inherited', 'The analysis process must inherit the environment'
         jingle = measured[-1]
         timing = jingle['metadata']
         if args.scenario == 'computed-autocue':
@@ -491,7 +512,13 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
             assert 'loudness unchanged like songs' in result.stdout, 'Loudness decision not logged'
         elif args.scenario == 'station-autocue':
             assert (jingle['source'], jingle['autocue']) == ('provided', 'azuracast'), jingle
+            assert 0 <= float(timing['liq_cue_in']) <= .6 and 2.2 <= float(timing['liq_cue_out']) <= 3.5, timing
             assert timing['liq_amplify'].endswith('dB'), ('Station AutoCue loudness missing', timing)
+            assert float(timing['liq_amplify'].split()[0]) < -5, ('Station loudness target ignored', timing)
+            saved = [body for path, body, _ in calls if path == '/savecache']
+            assert len(saved) == 1 and saved[0]['cache_key'] == '9_1', ('AutoCue values must be cached once', saved)
+            assert saved[0]['data']['cue_out'] == float(timing['liq_cue_out']), ('Wrong cached values', saved, timing)
+            assert saved[0]['data']['amplify'] == timing['liq_amplify'], ('Wrong cached loudness', saved, timing)
             assert 'AutoCue computed' not in result.stdout, 'AzuraCast values must not be recomputed'
         else:
             assert (jingle['source'], jingle['autocue']) == ('provided', 'azuracast'), jingle

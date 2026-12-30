@@ -404,8 +404,16 @@ settings, AzuraCast's built-in AutoCue or an external integration such as Moonba
 Only when a **sweeper** lacks a complete cue-in/out pair does the plugin use
 Liquidsoap's internal AutoCue analysis as a fallback to find cue and mix points.
 This avoids timing distortions from silence or very quiet artefacts. It runs only
-on sweepers, does not update AzuraCast cue fields or AutoCue cache, and does not
-detect song intros. Song intros still come from `intro_end`.
+on sweepers, does not update AzuraCast cue fields and does not detect song
+intros. Song intros still come from `intro_end`.
+
+On Liquidsoap 2.5.0 the catalog runs uncached internal AutoCue analysis in a
+short-lived Liquidsoap process to keep FFmpeg's clock separate from playback.
+It uses the station's analysis thresholds and loudness target. A process that
+hangs is stopped after AutoCue's own time limit plus 60 seconds. With the
+station's AutoCue enabled, the result is saved to AzuraCast's AutoCue cache as
+AzuraCast does for songs. Cached AutoCue and complete manual cue points need no
+extra process.
 
 A sweeper's level is corrected exactly as AzuraCast would correct it as a song:
 by its amplification (manual, AutoCue or file tags) unless amplification is
@@ -553,7 +561,8 @@ playlist repositories, duplicate prevention, queue and rotation entities with
 minimal station/library fixtures. Never point integration tests at a station database.
 
 CI tests pushes to `develop` and pull requests against AzuraCast Stable and Rolling
-images running Liquidsoap 2.4 (2.4.6 or later), using the runtime extracted from each image.
+using the runtime extracted from each image. Both support Liquidsoap 2.4.6 and
+later 2.4 releases. Rolling also tests Liquidsoap 2.5.
 The fast checks (PHP lint, phpcs, unit tests, Node tests, build, setup workflow,
 Liquidsoap type and spacing checks) run on every push. The slow suites run only
 when their inputs change: the playback scenarios and fail-safe check for
@@ -569,9 +578,8 @@ compatibility** workflow tests `develop` against AzuraCast's rolling `latest` im
 and matching `main` sources: dependencies listed in `tests/compat.php`, sidebar
 markup, the Liquidsoap module and playback scenarios.
 
-Scheduled runs skip unchanged AzuraCast commits after a passing run; failures retry
-daily and manual runs always check. Failure opens an `azuracast-compat` issue,
+Scheduled runs skip unchanged AzuraCast commits after a passing run and retry
+failures daily. Failure opens an `azuracast-compat` issue,
 notifying the repository owner by email. A new upstream commit that still fails adds
-a comment; a passing run closes the issue. GitHub schedules start from the default
-branch only; until the workflow reaches `main`, it runs when the workflow or
-`tests/compat.php` changes on `develop`.
+a comment. A passing run closes the issue. GitHub runs the schedule from
+`main` and checks the code on `develop`.

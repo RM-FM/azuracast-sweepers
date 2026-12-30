@@ -238,14 +238,73 @@ def sweepers.fallback_loudness(m) =
         settings.autocue.amplify_behavior() != "ignore" and not user_supplied
 end
 
-# Only used when AzuraCast supplies no cue values; never written to AzuraCast's cache.
-def sweepers.compute_autocue(m, filename) =
-    computed = autocue.internal.implementation(request_metadata=m, file_metadata=m, filename)
+# Liquidsoap 2.5.0 can only build AutoCue's FFmpeg graph at startup (savonet/liquidsoap#5725).
+# Its builds with and without the fix report the same version.
+let sweepers.isolate_autocue = string.contains(prefix="2.5.0", liquidsoap.version)
+
+# Without a cache, a slow server can take half a minute to load Liquidsoap's standard library.
+let sweepers.analysis_startup = ref(60.)
+
+def sweepers.analyze(m, filename) =
+    if not sweepers.isolate_autocue then
+        autocue.internal.implementation(request_metadata=m, file_metadata=m, filename)
+    elsif list.exists(fun (el) -> list.mem(fst(el), settings.autocue.internal.metadata_override()), m) then
+        null
+    else
+        cfg = settings.autocue.internal
+        script = "
+            settings.autocue.internal.lufs_target := #{cfg.lufs_target()}
+            settings.autocue.internal.cue_in_threshold := #{cfg.cue_in_threshold()}
+            settings.autocue.internal.cue_out_threshold := #{cfg.cue_out_threshold()}
+            settings.autocue.internal.cross_threshold := #{cfg.cross_threshold()}
+            settings.autocue.internal.max_overlap := #{cfg.max_overlap()}
+            settings.autocue.internal.sustained_endings_enabled := #{cfg.sustained_endings_enabled()}
+            settings.autocue.internal.sustained_endings_dropoff := #{cfg.sustained_endings_dropoff()}
+            settings.autocue.internal.sustained_endings_slope := #{cfg.sustained_endings_slope()}
+            settings.autocue.internal.sustained_endings_min_duration := #{cfg.sustained_endings_min_duration()}
+            settings.autocue.internal.sustained_endings_threshold_limit := #{cfg.sustained_endings_threshold_limit()}
+            settings.autocue.internal.ratio := #{cfg.ratio()}
+            settings.autocue.internal.timeout := #{cfg.timeout()}
+            result = autocue.internal.implementation(request_metadata=[], file_metadata=[], environment.get(\"SWEEPER_FILE\"))
+            print(json.stringify(result))
+            exit(0)
+        "
+        analysis_limit = max(0., cfg.timeout()) + sweepers.analysis_startup()
+        # process.run's own timeout can leave the process running.
+        # A custom environment replaces the inherited one, which holds Liquidsoap's cache location.
+        job = process.run(env=[("SWEEPER_FILE", filename), ...environment()],
+            "timeout -k 5 #{analysis_limit} #{process.quote(liquidsoap.executable)} --quiet #{process.quote(script)}")
+        if job.status != "exit" or job.status.code != 0 then
+            # 124 and 137 are timeout's exit codes.
+            reason = if job.status.code == 124 or job.status.code == 137 then
+                "stopped after #{analysis_limit} s"
+            else
+                "#{job.status} #{job.status.code}"
+            end
+            details = r/\s+/g.replace(fun (_) -> " ", string.trim(job.stderr))
+            details = string.sub(start=0, length=min(300, string.length(details)), details)
+            error.raise(error.failure, "AutoCue analysis failed: #{reason} #{details}")
+        end
+        let json.parse (result : {cue_in: float, cue_out: float, fade_in: float, fade_out: float,
+            amplify?: string, start_next?: float}?) = job.stdout
+        result
+    end
+end
+
+# Same request as AzuraCast's own AutoCue sends after a cache miss.
+def sweepers.save_autocue(cache_key, computed) =
+    if cache_key != "" then
+        ignore(sweepers.api_call(timeout=5., "savecache", json.stringify({cache_key=cache_key, data=computed})))
+    end
+end
+
+def sweepers.compute_autocue(~station, m, filename) =
+    computed = sweepers.analyze(m, filename)
     if null.defined(computed) then
         c = null.get(computed)
         start_next = c?.start_next
         loudness = if sweepers.fallback_loudness(m) then c?.amplify else null end
-        [
+        values = [
             ("autocue_cue_in", "#{c.cue_in}"),
             ("autocue_cue_out", "#{c.cue_out}"),
             ("autocue_fade_out", "#{c.fade_out}"),
@@ -253,6 +312,13 @@ def sweepers.compute_autocue(m, filename) =
             ("liq_amplify", if null.defined(loudness) then null.get(loudness) else m["liq_amplify"] end),
             ...m
         ]
+        if station then
+            sweepers.save_autocue(m["azuracast_cache_key"], c)
+            cues = autocue.metadata(implementation="azuracast", c)
+            [...list.assoc.remove("liq_amplify", cues), ...values]
+        else
+            values
+        end
     else
         m
     end
@@ -354,16 +420,24 @@ def sweepers.refresh_catalog() =
         if missing != [] then
             job = list.hd(missing)
             sweepers.attempt(job.identity)
-            r = request.create(job.uri)
+            # Only the station's cache miss would build the same graph during request.resolve.
+            station = sweepers.isolate_autocue and settings.azuracast.compute_autocue() and
+                settings.autocue.preferred() == "azuracast" and
+                not string.contains(substring="azuracast_autocue=\"true\"", job.uri)
+            r = request.create(excluded_metadata_resolvers=if station then ["autocue"] else [] end, job.uri)
             try
                 # Off the playback path, so a remote download may take as long as a song's.
                 if request.resolve(timeout=max(30., settings.azuracast.request_timeout()), r) then
-                    sweepers.attempted := list.assoc.remove(job.identity, sweepers.attempted())
                     resolved = request.metadata(r)
                     provided = ((resolved["liq_cue_in"] != "" or resolved["autocue_cue_in"] != "") and
                         (resolved["liq_cue_out"] != "" or resolved["autocue_cue_out"] != ""))
-                    m = if provided then resolved else sweepers.compute_autocue(resolved, request.filename(r)) end
-                    origin = if provided then "provided" elsif m["autocue_cue_out"] != "" then "computed" else "none" end
+                    m = if provided then
+                        resolved
+                    else
+                        sweepers.compute_autocue(station=station, resolved, request.filename(r))
+                    end
+                    origin = if provided or (station and m["liq_autocue"] == "azuracast") then "provided"
+                        elsif m["autocue_cue_out"] != "" then "computed" else "none" end
                     owned = origin != "none" and resolved["temporary"] == "true"
                     filename = if owned then sweepers.own_copy(request.filename(r)) else request.filename(r) end
                     if origin == "computed" then
@@ -372,6 +446,7 @@ def sweepers.refresh_catalog() =
                     elsif origin == "none" then
                         log(label="sweepers", "No cue values for sweeper #{job.media_id}; it will not be used")
                     end
+                    sweepers.attempted := list.assoc.remove(job.identity, sweepers.attempted())
                     sweepers.measurements := [{
                         media_id=job.media_id, identity=job.identity, source=origin,
                         autocue=if origin == "computed" then "internal" else m["liq_autocue"] end,
