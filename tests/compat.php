@@ -216,6 +216,12 @@ if (!is_file($runtime)) {
     ) {
         $failures[] = 'AzuraCast AutoCue cache selection changed; check isolated sweeper analysis';
     }
+    if (
+        !str_contains($code, $compact('list.assoc("azuracast_cache_key", request_metadata)'))
+        || !str_contains($code, $compact('"savecache", json.stringify({ cache_key = cache_key, data = autocue_result })'))
+    ) {
+        $failures[] = 'AzuraCast AutoCue cache request changed; update sweepers.save_autocue to match it';
+    }
 }
 
 if ($failures !== []) {

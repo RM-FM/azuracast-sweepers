@@ -404,14 +404,16 @@ settings, AzuraCast's built-in AutoCue or an external integration such as Moonba
 Only when a **sweeper** lacks a complete cue-in/out pair does the plugin use
 Liquidsoap's internal AutoCue analysis as a fallback to find cue and mix points.
 This avoids timing distortions from silence or very quiet artefacts. It runs only
-on sweepers, does not update AzuraCast cue fields or AutoCue cache, and does not
-detect song intros. Song intros still come from `intro_end`.
+on sweepers, does not update AzuraCast cue fields and does not detect song
+intros. Song intros still come from `intro_end`.
 
 On Liquidsoap 2.5.0 the catalog runs uncached internal AutoCue analysis in a
 short-lived Liquidsoap process to keep FFmpeg's clock separate from playback.
 It uses the station's analysis thresholds and loudness target. A process that
-hangs is stopped after AutoCue's own time limit plus 60 seconds. Cached AutoCue
-and complete manual cue points need no extra process.
+hangs is stopped after AutoCue's own time limit plus 60 seconds. With the
+station's AutoCue enabled, the result is saved to AzuraCast's AutoCue cache as
+AzuraCast does for songs. Cached AutoCue and complete manual cue points need no
+extra process.
 
 A sweeper's level is corrected exactly as AzuraCast would correct it as a song:
 by its amplification (manual, AutoCue or file tags) unless amplification is

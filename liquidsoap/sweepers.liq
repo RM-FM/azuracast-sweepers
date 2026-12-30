@@ -239,7 +239,8 @@ def sweepers.fallback_loudness(m) =
 end
 
 # Liquidsoap 2.5.0 can only build AutoCue's FFmpeg graph at startup (savonet/liquidsoap#5725).
-let sweepers.isolate_autocue = liquidsoap.version == "2.5.0"
+# Its builds with and without the fix report the same version.
+let sweepers.isolate_autocue = string.contains(prefix="2.5.0", liquidsoap.version)
 
 # Without a cache, a slow server can take half a minute to load Liquidsoap's standard library.
 let sweepers.analysis_startup = ref(60.)
@@ -274,11 +275,26 @@ def sweepers.analyze(m, filename) =
         job = process.run(env=[("SWEEPER_FILE", filename), ...environment()],
             "timeout -k 5 #{analysis_limit} #{process.quote(liquidsoap.executable)} --quiet #{process.quote(script)}")
         if job.status != "exit" or job.status.code != 0 then
-            error.raise(error.failure, "AutoCue analysis failed: #{job.status} #{job.status.code}")
+            # 124 and 137 are timeout's exit codes.
+            reason = if job.status.code == 124 or job.status.code == 137 then
+                "stopped after #{analysis_limit} s"
+            else
+                "#{job.status} #{job.status.code}"
+            end
+            details = r/\s+/g.replace(fun (_) -> " ", string.trim(job.stderr))
+            details = string.sub(start=0, length=min(300, string.length(details)), details)
+            error.raise(error.failure, "AutoCue analysis failed: #{reason} #{details}")
         end
         let json.parse (result : {cue_in: float, cue_out: float, fade_in: float, fade_out: float,
             amplify?: string, start_next?: float}?) = job.stdout
         result
+    end
+end
+
+# Same request as AzuraCast's own AutoCue sends after a cache miss.
+def sweepers.save_autocue(cache_key, computed) =
+    if cache_key != "" then
+        ignore(sweepers.api_call(timeout=5., "savecache", json.stringify({cache_key=cache_key, data=computed})))
     end
 end
 
@@ -297,6 +313,7 @@ def sweepers.compute_autocue(~station, m, filename) =
             ...m
         ]
         if station then
+            sweepers.save_autocue(m["azuracast_cache_key"], c)
             cues = autocue.metadata(implementation="azuracast", c)
             [...list.assoc.remove("liq_amplify", cues), ...values]
         else

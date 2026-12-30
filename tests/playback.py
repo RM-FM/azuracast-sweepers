@@ -113,7 +113,8 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                     value = [{'media_id': 9, 'identity': 'remote',
                               'uri': f'annotate:liq_cue_in="0",liq_cue_out="0.5":remote:{root}/sweeper.wav'}]
                 elif uncached:
-                    value = [{'media_id': 9, 'identity': 'cued', 'uri': f'{root}/cued.wav'}]
+                    cache_key = 'annotate:azuracast_cache_key="9_1":' if args.scenario == 'station-autocue' else ''
+                    value = [{'media_id': 9, 'identity': 'cued', 'uri': f'{cache_key}{root}/cued.wav'}]
                 elif autocue:
                     amplify = '' if args.scenario == 'replaygain' else ',liq_amplify="-3.00 dB"'
                     value = [{'media_id': 9, 'identity': 'cued', 'uri': (
@@ -512,6 +513,10 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
             assert 0 <= float(timing['liq_cue_in']) <= .6 and 2.2 <= float(timing['liq_cue_out']) <= 3.5, timing
             assert timing['liq_amplify'].endswith('dB'), ('Station AutoCue loudness missing', timing)
             assert float(timing['liq_amplify'].split()[0]) < -5, ('Station loudness target ignored', timing)
+            saved = [body for path, body, _ in calls if path == '/savecache']
+            assert len(saved) == 1 and saved[0]['cache_key'] == '9_1', ('AutoCue values must be cached once', saved)
+            assert saved[0]['data']['cue_out'] == float(timing['liq_cue_out']), ('Wrong cached values', saved, timing)
+            assert saved[0]['data']['amplify'] == timing['liq_amplify'], ('Wrong cached loudness', saved, timing)
             assert 'AutoCue computed' not in result.stdout, 'AzuraCast values must not be recomputed'
         else:
             assert (jingle['source'], jingle['autocue']) == ('provided', 'azuracast'), jingle

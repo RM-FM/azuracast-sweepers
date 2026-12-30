@@ -5,7 +5,7 @@
 ### Fixes
 
 - Accept AutoCue end times rounded up to a hundredth or thousandth of a second and keep playback within the sweeper file (#33).
-- Measure uncached sweepers on Liquidsoap 2.5.0 without a conflict between the playback and analysis clocks (#40).
+- Measure uncached sweepers on Liquidsoap 2.5.0 without a conflict between the playback and analysis clocks and keep the results in AzuraCast's AutoCue cache (#40).
 
 ### Update notes
 
