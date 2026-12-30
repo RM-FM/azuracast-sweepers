@@ -1,6 +1,6 @@
 # Release notes
 
-## 2.1.4 - Pending
+## 2.1.4 - 2026-12-30
 
 ### Fixes
 
