@@ -209,6 +209,13 @@ end)'''
                'amplify-off': 'settings.azuracast.apply_amplify := false',
                'replaygain': 'enable_replaygain_metadata()',
                'slow-song': 'settings.azuracast.request_timeout := 2.'}.get(args.scenario, '')
+    helper_environment = root / 'helper-environment'
+    helper_setup = f'''environment.set("SWEEPERS_STATION", "inherited")
+file.write(perms=0o755, data="#!/bin/sh
+printf %s \\"$SWEEPERS_STATION\\" > {helper_environment}
+exec #{{liquidsoap.executable}} \\"$@\\"
+", {json.dumps(str(root / 'helper'))})
+let liquidsoap.executable = {json.dumps(str(root / 'helper'))}''' if uncached else ''
     live_source = '''live_ready = ref(false)
 live = source.available(sine(1320.), {live_ready()})''' if live_switch else ''
     live_fallback = '''radio_without_live = radio
@@ -270,6 +277,7 @@ end'''
         track_probe = ''
     script.write_text(f'''settings.init.allow_root := true
 %include {json.dumps(str(args.runtime.resolve() / 'azuracast.liq'))}
+{helper_setup}
 %include {json.dumps(str(plugin / 'liquidsoap/sweepers.liq'))}
 {remote_protocol}
 {station}
@@ -486,6 +494,8 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         assert 'Uncaught error' not in result.stdout, 'AutoCue worker failed'
         measured = [jingle for path, body, _ in calls if path == '/sweepers/plan' for jingle in body.get('jingles', [])]
         assert measured, ('The sweeper was never measured', result.stdout[-2000:])
+        if helper_environment.exists():
+            assert helper_environment.read_text() == 'inherited', 'The analysis process must inherit the environment'
         jingle = measured[-1]
         timing = jingle['metadata']
         if args.scenario == 'computed-autocue':

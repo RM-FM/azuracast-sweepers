@@ -265,7 +265,8 @@ def sweepers.analyze(m, filename) =
             print(json.stringify(result))
             exit(0)
         "
-        job = process.run(timeout=max(0., cfg.timeout()) + 10., env=[("SWEEPER_FILE", filename)],
+        # A custom environment replaces the inherited one, which holds Liquidsoap's cache location.
+        job = process.run(timeout=max(0., cfg.timeout()) + 10., env=[("SWEEPER_FILE", filename), ...environment()],
             "#{process.quote(liquidsoap.executable)} --quiet #{process.quote(script)}")
         if job.status != "exit" or job.status.code != 0 then
             error.raise(error.failure, "AutoCue analysis failed: #{job.status} #{job.status.code}")
