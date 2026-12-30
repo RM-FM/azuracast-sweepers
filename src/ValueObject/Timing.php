@@ -34,8 +34,8 @@ final readonly class Timing
             $cueOut = $duration + $cueOut;
         }
 
-        // AzuraCast can round AutoCue annotations to hundredths of a second.
-        if ($cueOut > $duration && $cueOut > round($duration, 2)) {
+        // AzuraCast can round AutoCue values to hundredths of a second, Liquidsoap to milliseconds.
+        if ($cueOut > max($duration, round($duration, 2), round($duration, 3))) {
             return null;
         }
         $end = min($cueOut, $duration);

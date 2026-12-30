@@ -129,6 +129,9 @@ $window = ['cue_in' => 0, 'cue_out' => '5.96'];
 $roundedEnd = Timing::fromArray($window + ['cross_start_next' => '5.96'], 5.955);
 check($roundedEnd?->cueOut === 5.955 && $roundedEnd->handover === 5.955, 'Clamp a rounded explicit handover.');
 check(Timing::fromArray($window, 5.954) === null, 'Reject cue-out beyond the rounded duration.');
+$milliseconds = Timing::fromMetadata(['autocue_cue_in' => '0.', 'autocue_cue_out' => '5.954'], 5.953604);
+check($milliseconds?->cueOut === 5.953604, 'Clamp a cue-out rounded up to milliseconds.');
+check(Timing::fromArray(['cue_in' => 0, 'cue_out' => 5.955], 5.953604) === null, 'Reject a cue-out one millisecond late.');
 check(Timing::fromArray($window + ['cross_start_next' => 5.97], 5.956) === null, 'Reject handover beyond cue-out.');
 check(Timing::fromArray(['cue_in' => 5.956, 'cue_out' => 5.96], 5.956) === null, 'Reject an empty clamped window.');
 $metadata = [
