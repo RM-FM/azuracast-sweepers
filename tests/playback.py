@@ -31,7 +31,8 @@ rate = 44100
 live_switch = args.scenario.startswith('live-switch')
 takeover_delay = 1.6 if args.scenario == 'live-switch' else .8
 spacing = args.scenario in ('spacing', 'playlist-spacing', 'independent-spacing')
-autocue = args.scenario in ('computed-autocue', 'provided-autocue', 'station-autocue', 'amplify-off', 'replaygain')
+uncached = args.scenario in ('computed-autocue', 'station-autocue')
+autocue = uncached or args.scenario in ('provided-autocue', 'amplify-off', 'replaygain')
 remote = args.scenario == 'remote-media'
 slow_song = args.scenario == 'slow-song'
 short_tracks = spacing or autocue or remote or slow_song or args.scenario in ('hot-enable', 'arrange', 'heartbeat-outage')
@@ -105,12 +106,13 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                     media = 'remote:' if slow_song and token == '123' else ''
                     value = {'uri': f'annotate:liq_disable_autocue="true",sq_id="{token}",{jingle}media_id="1",liq_cue_in="0",liq_cue_out="{duration}":{media}{root}/song.wav'}
             elif self.path == '/sweepers/catalog':
-                time.sleep(0 if remote else 1.5)
+                if not (remote or autocue):
+                    time.sleep(1.5)
                 value = []
                 if remote:
                     value = [{'media_id': 9, 'identity': 'remote',
                               'uri': f'annotate:liq_cue_in="0",liq_cue_out="0.5":remote:{root}/sweeper.wav'}]
-                elif args.scenario in ('computed-autocue', 'station-autocue'):
+                elif uncached:
                     value = [{'media_id': 9, 'identity': 'cued', 'uri': f'{root}/cued.wav'}]
                 elif autocue:
                     amplify = '' if args.scenario == 'replaygain' else ',liq_amplify="-3.00 dB"'
@@ -202,7 +204,8 @@ thread.run(delay=8., fun () -> begin
     list.iter(file.remove, file.ls(absolute=true, sweepers.cache_dir()))
     print("CACHE_CLEARED")
 end)'''
-    station = {'station-autocue': 'settings.azuracast.compute_autocue := true',
+    station = {'station-autocue': 'settings.azuracast.compute_autocue := true\nsettings.autocue.internal.lufs_target := -24.',
+               'provided-autocue': 'settings.azuracast.compute_autocue := true',
                'amplify-off': 'settings.azuracast.apply_amplify := false',
                'replaygain': 'enable_replaygain_metadata()',
                'slow-song': 'settings.azuracast.request_timeout := 2.'}.get(args.scenario, '')
@@ -260,6 +263,9 @@ end'''
         autodj_source = 'sweepers.enable_autodj(fallback([blank(duration=0.1)]))'
         mixer_source = 'sweepers.mix(radio)'
         shutdown_delay = 18. if remote else 7.
+        if uncached or spacing:
+            # Allow for AutoCue analysis or five complete tracks after the AutoDJ startup blank.
+            shutdown_delay = 12.
         heartbeat_line = f'thread.run(delay={shutdown_delay - .4}, {{ignore(sweepers.heartbeat())}})'
         track_probe = ''
     script.write_text(f'''settings.init.allow_root := true
@@ -476,6 +482,8 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         if args.scenario == 'before-jingle':
             assert 'Sweeper cancelled: jingle queued' in result.stdout, 'Queued jingle cancellation not logged'
     elif autocue:
+        assert 'cannot be unified' not in result.stdout, 'AutoCue clock conflict'
+        assert 'Uncaught error' not in result.stdout, 'AutoCue worker failed'
         measured = [jingle for path, body, _ in calls if path == '/sweepers/plan' for jingle in body.get('jingles', [])]
         assert measured, ('The sweeper was never measured', result.stdout[-2000:])
         jingle = measured[-1]
@@ -491,7 +499,9 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
             assert 'loudness unchanged like songs' in result.stdout, 'Loudness decision not logged'
         elif args.scenario == 'station-autocue':
             assert (jingle['source'], jingle['autocue']) == ('provided', 'azuracast'), jingle
+            assert 0 <= float(timing['liq_cue_in']) <= .6 and 2.2 <= float(timing['liq_cue_out']) <= 3.5, timing
             assert timing['liq_amplify'].endswith('dB'), ('Station AutoCue loudness missing', timing)
+            assert float(timing['liq_amplify'].split()[0]) < -5, ('Station loudness target ignored', timing)
             assert 'AutoCue computed' not in result.stdout, 'AzuraCast values must not be recomputed'
         else:
             assert (jingle['source'], jingle['autocue']) == ('provided', 'azuracast'), jingle

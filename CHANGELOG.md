@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.1.4 - Pending
+
+### Fixes
+
+- Accept AutoCue end times rounded up to a hundredth of a second and keep playback within the sweeper file (#33).
+- Measure uncached sweepers on Liquidsoap 2.5.0 without a conflict between the playback and analysis clocks (#40).
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Required** to load the updated AutoCue handling.
+
 ## 2.1.3 - 2026-12-30
 
 ### Improvements

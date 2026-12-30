@@ -204,8 +204,18 @@ $crossfade = 'def azuracast.apply_crossfade(s) = cross(duration=settings.azuraca
     . 'azuracast.live_aware_crossfade_impl, s) end';
 if (!is_file($runtime)) {
     $failures[] = "Missing AzuraCast Liquidsoap runtime $runtime";
-} elseif (!str_contains($compact((string)file_get_contents($runtime)), $compact($crossfade))) {
-    $failures[] = 'azuracast.apply_crossfade changed; update sweepers.apply_crossfade to match it';
+} else {
+    $code = $compact((string)file_get_contents($runtime));
+    if (!str_contains($code, $compact($crossfade))) {
+        $failures[] = 'azuracast.apply_crossfade changed; update sweepers.apply_crossfade to match it';
+    }
+    if (
+        !str_contains($code, $compact('list.assoc(default="false", "azuracast_autocue", request_metadata) == "true"'))
+        || !str_contains($code, $compact('elsif settings.azuracast.compute_autocue() then'))
+        || !str_contains($code, 'autocue.internal.implementation(')
+    ) {
+        $failures[] = 'AzuraCast AutoCue cache selection changed; check isolated sweeper analysis';
+    }
 }
 
 if ($failures !== []) {
