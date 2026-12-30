@@ -210,7 +210,7 @@ end)'''
 live = source.available(sine(1320.), {live_ready()})''' if live_switch else ''
     live_fallback = '''radio_without_live = radio
 ignore(radio_without_live)
-radio = fallback(id="live_fallback", track_sensitive=true, replay_metadata=true, [live, radio])
+radio = fallback(id="live_fallback", [live, radio])
 def check_live() =
     if live.is_ready() then
         if not azuracast.to_live() then
