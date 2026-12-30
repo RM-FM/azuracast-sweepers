@@ -241,6 +241,9 @@ end
 # Liquidsoap 2.5.0 can only build AutoCue's FFmpeg graph at startup (savonet/liquidsoap#5725).
 let sweepers.isolate_autocue = liquidsoap.version == "2.5.0"
 
+# Without a cache, a slow server can take half a minute to load Liquidsoap's standard library.
+let sweepers.analysis_startup = ref(60.)
+
 def sweepers.analyze(m, filename) =
     if not sweepers.isolate_autocue then
         autocue.internal.implementation(request_metadata=m, file_metadata=m, filename)
@@ -265,9 +268,11 @@ def sweepers.analyze(m, filename) =
             print(json.stringify(result))
             exit(0)
         "
+        analysis_limit = max(0., cfg.timeout()) + sweepers.analysis_startup()
+        # process.run's own timeout can leave the process running.
         # A custom environment replaces the inherited one, which holds Liquidsoap's cache location.
-        job = process.run(timeout=max(0., cfg.timeout()) + 10., env=[("SWEEPER_FILE", filename), ...environment()],
-            "#{process.quote(liquidsoap.executable)} --quiet #{process.quote(script)}")
+        job = process.run(env=[("SWEEPER_FILE", filename), ...environment()],
+            "timeout -k 5 #{analysis_limit} #{process.quote(liquidsoap.executable)} --quiet #{process.quote(script)}")
         if job.status != "exit" or job.status.code != 0 then
             error.raise(error.failure, "AutoCue analysis failed: #{job.status} #{job.status.code}")
         end

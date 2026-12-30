@@ -409,7 +409,8 @@ detect song intros. Song intros still come from `intro_end`.
 
 On Liquidsoap 2.5.0 the catalog runs uncached internal AutoCue analysis in a
 short-lived Liquidsoap process to keep FFmpeg's clock separate from playback.
-It uses the station's analysis thresholds and loudness target. Cached AutoCue
+It uses the station's analysis thresholds and loudness target. A process that
+hangs is stopped after AutoCue's own time limit plus 60 seconds. Cached AutoCue
 and complete manual cue points need no extra process.
 
 A sweeper's level is corrected exactly as AzuraCast would correct it as a song:

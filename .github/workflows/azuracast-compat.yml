@@ -143,6 +143,10 @@ jobs:
         run: |
           docker run --rm --entrypoint "$LIQUIDSOAP_BIN" -v "$PWD:/plugin:ro" -v /tmp/azuracast-runtime:/azuracast:ro \
             "$LIQUIDSOAP_IMAGE" /plugin/tests/spacing.liq
+      - name: Check that a hanging AutoCue analysis is stopped
+        run: |
+          docker run --rm --entrypoint "$LIQUIDSOAP_BIN" -v "$PWD:/plugin:ro" -v /tmp/azuracast-runtime:/azuracast:ro \
+            "$LIQUIDSOAP_IMAGE" /plugin/tests/analysis.liq
       - name: Verify fail-safe rollback
         run: bash tests/failsafe.sh /tmp/azuracast-runtime
       - name: Render playback with AzuraCast's AutoDJ factory

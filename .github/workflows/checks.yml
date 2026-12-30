@@ -197,6 +197,12 @@ jobs:
             -v "$PWD:/plugin:ro" \
             -v /tmp/azuracast-runtime:/azuracast:ro \
             "$LIQUIDSOAP_IMAGE" /plugin/tests/spacing.liq
+      - name: Check that a hanging AutoCue analysis is stopped
+        run: |
+          docker run --rm --entrypoint "$LIQUIDSOAP_BIN" \
+            -v "$PWD:/plugin:ro" \
+            -v /tmp/azuracast-runtime:/azuracast:ro \
+            "$LIQUIDSOAP_IMAGE" /plugin/tests/analysis.liq
       - name: Verify fail-safe rollback with the real Liquidsoap check
         if: needs.check-plan.outputs.run-playback == 'true'
         run: bash tests/failsafe.sh /tmp/azuracast-runtime
