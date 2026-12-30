@@ -263,16 +263,18 @@ def lead_transition(old, new) =
     ]) : source)
 end'''
             mixer_source = 'mksafe(sweepers.mix(cross(duration=settings.azuracast.default_cross(), lead_transition, radio)))'
-        shutdown_delay = 13. + 2 * lead
-        heartbeat_line = f'thread.run(delay={12.6 + 2 * lead}, {{ignore(sweepers.heartbeat())}})'
+        # The first song can start several seconds late.
+        shutdown_delay = 17. + 2 * lead
+        heartbeat_line = f'thread.run(delay={shutdown_delay - .4}, {{ignore(sweepers.heartbeat())}})'
         track_probe = ''
     else:
         source_setup = ''
         autodj_source = 'sweepers.enable_autodj(fallback([blank(duration=0.1)]))'
         mixer_source = 'sweepers.mix(radio)'
-        shutdown_delay = 18. if remote else 7.
-        if uncached or spacing:
-            # Allow for AutoCue analysis or five complete tracks after the AutoDJ startup blank.
+        # A cold Liquidsoap cache delays the AutoCue analysis by several seconds.
+        shutdown_delay = 18. if remote or uncached else 7.
+        if spacing or args.scenario == 'hot-enable':
+            # Allow for five complete tracks or a late first song after the AutoDJ startup blank.
             shutdown_delay = 12.
         heartbeat_line = f'thread.run(delay={shutdown_delay - .4}, {{ignore(sweepers.heartbeat())}})'
         track_probe = ''
@@ -305,7 +307,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
 
     leftover_caches = cache_dirs()
     result = subprocess.run([*shlex.split(args.liquidsoap), str(script)], stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, timeout=45)
+                            stderr=subprocess.STDOUT, text=True, timeout=60)
 
     def printed(tag):
         # Liquidsoap's own log lines can share a line with the script's output.
@@ -323,7 +325,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
     (plugin / '.checks' / f'playback-{args.scenario}.wav').write_bytes((root / 'mix.wav').read_bytes())
     if pre_roll:
         def onset(hz):
-            return next((t / 100 for t in range(int((13. + lead) * 100)) if amplitude(samples, hz, t / 100, .02) > 1500), None)
+            return next((t / 100 for t in range(int(len(samples) / rate * 100) - 2) if amplitude(samples, hz, t / 100, .02) > 1500), None)
         previous, sweeper, song = onset(220), onset(880), onset(440)
         if args.scenario == 'pre-roll-removed':
             assert 'Prepared sweeper file is missing' in result.stdout
@@ -476,7 +478,7 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         played = {e['token'] for e in events if e['event'] == 'played'}
         assert played, 'Enabling did not activate sweepers without a restart'
         assert not played.intersection({'123', '124'}), 'Disabled startup scheduled a sweeper'
-        assert max(amplitude(samples, 880, t / 10) for t in range(25, 60)) > 5000, 'Enabled sweeper inaudible'
+        assert max(amplitude(samples, 880, t / 10) for t in range(25, int(len(samples) / rate * 10) - 1)) > 5000, 'Enabled sweeper inaudible'
     elif args.scenario == 'hot-change':
         applied = result.stdout.find('Live settings applied: changed')
         started = result.stdout.find('Sweeper started for queue 123')
