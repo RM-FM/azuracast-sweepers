@@ -22,7 +22,7 @@ parser.add_argument('--scenario', choices=['normal', 'skip', 'live', 'live-switc
                                           'before-jingle', 'computed-autocue', 'provided-autocue', 'station-autocue',
                                           'amplify-off', 'replaygain', 'arrange', 'reverb',
                                           'plan-retry', 'plan-lost-response', 'heartbeat-outage',
-                                          'reverb-pending', 'reverb-skip', 'pre-roll', 'pre-roll-lead',
+                                          'reverb-pending', 'reverb-skip', 'pre-roll', 'pre-roll-lead', 'pre-roll-removed',
                                           'independent-spacing', 'remote-media', 'slow-song'], default='normal')
 parser.add_argument('--runtime', type=Path, required=True)
 args = parser.parse_args()
@@ -36,7 +36,7 @@ remote = args.scenario == 'remote-media'
 slow_song = args.scenario == 'slow-song'
 short_tracks = spacing or autocue or remote or slow_song or args.scenario in ('hot-enable', 'arrange', 'heartbeat-outage')
 warmup_duration = .5 if autocue else .1
-pre_roll = args.scenario in ('pre-roll', 'pre-roll-lead')
+pre_roll = args.scenario in ('pre-roll', 'pre-roll-lead', 'pre-roll-removed')
 # The ad trigger's break: the pre-roll starts this long after the crossfade begins.
 lead = 1.5 if args.scenario == 'pre-roll-lead' else 0.
 
@@ -210,7 +210,7 @@ end)'''
 live = source.available(sine(1320.), {live_ready()})''' if live_switch else ''
     live_fallback = '''radio_without_live = radio
 ignore(radio_without_live)
-radio = fallback(id="live_fallback", track_sensitive=true, replay_metadata=true, [live, radio])
+radio = fallback(id="live_fallback", [live, radio])
 def check_live() =
     if live.is_ready() then
         if not azuracast.to_live() then
@@ -226,6 +226,17 @@ radio.on_frame(synchronous=true, check_live)''' if live_switch else ''
         source_setup = 'settings.azuracast.default_cross := 2.'
         autodj_source = 'sweepers.enable_autodj(fallback([blank(duration=0.1)]))'
         mixer_source = 'mksafe(sweepers.mix(sweepers.apply_crossfade(radio)))'
+        if args.scenario == 'pre-roll-removed':
+            source_setup += f"""
+thread.run.recurrent(fast=false, fun () -> begin
+    if list.assoc.mem("123", sweepers.plans()) then
+        file.remove({json.dumps(str(root / 'pre-roll.wav'))})
+        -1.
+    else
+        0.05
+    end
+end)
+"""
         if lead:
             # Mirrors the ad trigger's break: its gap first, then the pre-roll, then the song.
             source_setup += f'''
@@ -299,6 +310,16 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         def onset(hz):
             return next((t / 100 for t in range(int((13. + lead) * 100)) if amplitude(samples, hz, t / 100, .02) > 1500), None)
         previous, sweeper, song = onset(220), onset(880), onset(440)
+        if args.scenario == 'pre-roll-removed':
+            assert 'Prepared sweeper file is missing' in result.stdout
+            assert previous is not None and song is not None and sweeper is None
+            assert song - previous < 8.25, ('Missing pre-roll delayed the song', previous, song)
+            events = [e for path, body, _ in calls if path == '/sweepers/heartbeat'
+                      for e in body.get('events', []) if e['token'] == '123']
+            assert any(e['event'] == 'release' and e['detail'] == 'unavailable' for e in events), events
+            assert not any(e['event'] == 'played' for e in events), events
+            print('Removed pre-roll released without delaying the next song.')
+            raise SystemExit(0)
         assert None not in (previous, sweeper, song), ('Missing audio', previous, sweeper, song)
         assert abs(sweeper - (previous + 6. + lead)) < .25, \
             ('Pre-roll must start where the crossfade begins, after any gap', previous, sweeper)

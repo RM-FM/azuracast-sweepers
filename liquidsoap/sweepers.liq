@@ -120,7 +120,7 @@ def sweepers.notify(~detail="", ~jingle_id=0, ~offset=0., ~metadata=[], event, t
             end
         end
         sweepers.event(jingle_id=jingle_id, offset=offset, event, token, detail, metadata)
-        # Once the overlay has started, request.once owns its request and destroys it after playback.
+        # Once the overlay has started, the playback queue owns its request and destroys it after playback.
         if event == "release" and token != sweepers.active() and list.assoc.mem(token, sweepers.plans()) then
             request.destroy(list.assoc(token, sweepers.plans()).request)
         end
@@ -460,6 +460,26 @@ def sweepers.reverb(level, length, s) =
     add(normalize=false, [padded, ...taps, amplify(-1. * float_of_int(list.length(taps)), band)])
 end
 
+# request.once builds an unused fallback clock per request, even on successful playback.
+def sweepers.once(r) =
+    consumed = ref(false)
+    def next() =
+        if consumed() then
+            null
+        else
+            consumed := true
+            if request.resolve(r) then
+                request.queue(queue=[r])
+            else
+                log(level=2, label="sweepers", "Unable to prepare single-use audio")
+                request.destroy(r)
+                null
+            end
+        end
+    end
+    source.dynamic(self_sync=false, track_sensitive=true, next)
+end
+
 # Runs right before AzuraCast sends its next song, so nothing else can reorder the queue meanwhile.
 def sweepers.arrange() =
     if sweepers.settings().enabled and sweepers.counted() != "" and not azuracast.live_enabled() then
@@ -534,24 +554,30 @@ def sweepers.next_song() =
                             song_delay?: float, follow_spacing?: bool, counts_for_spacing?: bool,
                             duck_duration: float, gain: float, duck_gain: float, reverb?: float, length?: float
                         }) = null.get(response())
-                        ready = ref(false)
                         annotations = null.get(default="", p?.annotations)
                         cached = sweepers.file(null.get(default=0, p?.jingle_id))
                         uri = if annotations == "" then p.uri elsif cached != "" then annotations ^ cached else "" end
                         jr = request.create(resolve_metadata=false, uri)
-                        overlay = source.fail()
-                        overlay =
+                        ready =
                             if p.uri == "" then
-                                overlay
+                                false
                             elsif not sweepers.current(p.token) then
                                 sweepers.notify(detail=sweepers.stale_reason(p.token), "release", p.token)
-                                overlay
+                                false
                             elsif uri == "" or not request.resolve(timeout=1., jr) then
                                 sweepers.notify(detail="unavailable", "release", p.token)
-                                overlay
+                                false
                             else
-                                ready := true
-                                s = amplify(override=null, p.gain, request.once(jr))
+                                true
+                            end
+                        if ready and sweepers.current(p.token) then
+                            # Resolve during prefetch, but build the graph only after spacing and live checks.
+                            filename = request.filename(jr)
+                            def make_source() =
+                                if not file.exists(filename) then
+                                    error.raise(error.failure, "Prepared sweeper file is missing")
+                                end
+                                s = amplify(override=null, p.gain, sweepers.once(jr))
                                 s.on_track(synchronous=true, fun (_) -> begin
                                     if sweepers.active() == p.token then
                                         sweepers.notify(
@@ -566,7 +592,6 @@ def sweepers.next_song() =
                                 length = null.get(default=0., p?.length)
                                 if reverb > 0. and length > 0. then sweepers.reverb(reverb, length, s) else s end
                             end
-                        if ready() and sweepers.current(p.token) then
                             song_delay = max(0., null.get(default=0., p?.song_delay))
                             if song_delay > 0. then
                                 log(label="sweepers", "Sweeper prepared for queue #{token}: starts #{song_delay} s before the song")
@@ -575,7 +600,7 @@ def sweepers.next_song() =
                             end
                             list.iter(fun (entry) -> sweepers.notify("release", fst(entry)), list.slice(offset=15, sweepers.plans()))
                             plan = {
-                                source=overlay, request=jr, ready=true, offset=p.offset,
+                                make_source=make_source, request=jr, ready=true, offset=p.offset,
                                 jingle_id=null.get(default=0, p?.jingle_id),
                                 duration=p.duck_duration, duck_gain=p.duck_gain, song_delay=song_delay,
                                 follow_spacing=null.get(default=true, p?.follow_spacing),
@@ -584,7 +609,7 @@ def sweepers.next_song() =
                             sweepers.atomic(fun () -> sweepers.plans := [(token, plan), ...list.assoc.remove(token, sweepers.plans())])
                         else
                             request.destroy(jr)
-                            if ready() then
+                            if ready then
                                 sweepers.notify(detail=sweepers.stale_reason(p.token), "release", p.token)
                             end
                         end
@@ -657,6 +682,19 @@ end
 
 %include "sidechain.liq"
 
+def sweepers.arm(token, p, due) =
+    try
+        overlay = p.make_source()
+        sweepers.pending := {source=overlay, due=due, duck_end=due + p.duration, token=token}
+        sweepers.duck_gain := p.duck_gain
+        true
+    catch err do
+        log(level=2, label="sweepers", "Overlay creation failed: #{error.message(err)}")
+        sweepers.notify(detail="unavailable", "release", token)
+        false
+    end
+end
+
 # Arms the pre-roll sweeper planned for the incoming song to start `lead` seconds from now and returns
 # its song_delay: how long after that the song has to start. 0. means no pre-roll plays here.
 # Other transitions (the ad trigger's break) call this to keep the pre-roll after their own gap.
@@ -672,20 +710,22 @@ def sweepers.pre_roll(~lead=0., new) =
         p = list.assoc(token, sweepers.plans())
         now = sweepers.now()
         started = now() + max(0., lead)
-        sweepers.notify("release", sweepers.active())
-        sweepers.active := ""
-        sweepers.reset := false
-        sweepers.duck_gain := p.duck_gain
-        sweepers.pending := {source=p.source, due=started, duck_end=started + p.duration, token=token}
-        sweepers.pre_rolled := token
-        sweepers.pre_rolled_jingle := p.jingle_id
-        sweepers.pre_rolled_counts := p.counts_spacing
-        if lead > 0. then
-            log(label="sweepers", "Pre-roll sweeper for queue #{token} starts in #{lead} s; the song follows #{song_delay} s later")
+        if not sweepers.arm(token, p, started) then
+            0.
         else
-            log(label="sweepers", "Pre-roll sweeper started for queue #{token}; the song follows after #{song_delay} s")
+            sweepers.notify("release", sweepers.active())
+            sweepers.active := ""
+            sweepers.reset := false
+            sweepers.pre_rolled := token
+            sweepers.pre_rolled_jingle := p.jingle_id
+            sweepers.pre_rolled_counts := p.counts_spacing
+            if lead > 0. then
+                log(label="sweepers", "Pre-roll sweeper for queue #{token} starts in #{lead} s; the song follows #{song_delay} s later")
+            else
+                log(label="sweepers", "Pre-roll sweeper started for queue #{token}; the song follows after #{song_delay} s")
+            end
+            song_delay
         end
-        song_delay
     end
 end
 
@@ -763,19 +803,14 @@ def sweepers.mix(music) =
                     end
                 if planned then
                     p = list.assoc(token, sweepers.plans())
-                    sweepers.event(
-                        jingle_id=if outcome == "scheduled" then p.jingle_id else 0 end,
-                        offset=p.offset, "start", token, outcome, m
-                    )
-                    sweepers.duck_gain := p.duck_gain
                     if outcome == "scheduled" then
-                        sweepers.pending := {
-                            source=p.source,
-                            due=now() + p.offset,
-                            duck_end=now() + p.offset + p.duration,
-                            token=token
-                        }
+                        if sweepers.arm(token, p, now() + p.offset) then
+                            sweepers.event(jingle_id=p.jingle_id, offset=p.offset, "start", token, outcome, m)
+                        else
+                            sweepers.event("start", token, "unavailable", m)
+                        end
                     else
+                        sweepers.event(offset=p.offset, "start", token, outcome, m)
                         if p.ready and reason != "" then
                             log(label="sweepers", "Sweeper skipped for queue #{token}: song spacing")
                         end
