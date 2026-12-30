@@ -132,7 +132,7 @@ expect(counters == (sweepers.songs_since_jingle(), sweepers.songs_since_sweeper(
 
 def independent_plan(token, counts) =
     (token, {
-        source=source.fail(), request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0.,
+        make_source=(fun () -> source.fail()), request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0.,
         follow_spacing=false, counts_spacing=counts
     })
 end
@@ -155,23 +155,23 @@ expect(not sweepers.current("51"), "A queued jingle cancels that song's plan")
 expect(sweepers.current("52"), "Other plans remain valid")
 blocked_overlay = source.fail()
 sweepers.plans := [("51", {
-    source=blocked_overlay, request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
+    make_source=(fun () -> blocked_overlay), request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
 })]
 sweepers.pending := {source=blocked_overlay, due=1., duck_end=2., token="51"}
 ignore(sweepers.next_overlay())
 expect(not null.defined(sweepers.pending()), "A newly queued jingle cancels a pending overlay")
-expect(sweepers.plans() == [], "A blocked reservation is released")
+expect(list.is_empty(sweepers.plans()), "A blocked reservation is released")
 sweepers.blocked := []
 
 overlay = source.fail()
 sweepers.plans := [("31", {
-    source=overlay, request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
+    make_source=(fun () -> overlay), request=request.create(""), ready=true, offset=1., jingle_id=9, duration=1., duck_gain=0.5, song_delay=0., follow_spacing=true, counts_spacing=true
 })]
 sweepers.pending := {source=overlay, due=1., duck_end=2., token="31"}
 test_configure(enabled=false)
 ignore(sweepers.next_overlay())
 expect(not null.defined(sweepers.pending()), "Disabling discards a not-yet-started overlay")
-expect(sweepers.plans() == [], "Disabling frees prefetched reservations")
+expect(list.is_empty(sweepers.plans()), "Disabling frees prefetched reservations")
 expect(list.exists(fun (e) -> e.event == "release" and e.token == "31", sweepers.events()), "Cancelled plan reported as release")
 expect(list.exists(fun (e) -> e.token == "31" and e.detail == "disabled", sweepers.events()), "Release reason: sweepers disabled")
 sweepers.active := "playing"
@@ -183,6 +183,25 @@ test_configure(enabled=true, minimum_songs=2)
 expect(sweepers.current("31"), "Re-enable without rebuilding the source")
 test_configure(enabled=true, minimum_songs=3)
 expect(sweepers.current("31"), "Other settings changes keep a prepared plan")
+def switch_count() = list.length(string.split(separator="switch", clock.dump())) end
+before = switch_count()
+requests = list.init(12, fun (_) -> request.create(""))
+overlays = list.map(sweepers.once, requests)
+expect(switch_count() == before, "Prefetched requests must not allocate fallback switches")
+expect(list.length(overlays) == 12, "Every request has a source")
+list.iter(fun (r) -> request.destroy(r), requests)
+
+attempts = ref(0)
+def broken_overlay() =
+    attempts := attempts() + 1
+    error.raise(error.failure, "Cannot create test overlay")
+end
+broken = {...snd(independent_plan("77", true)), make_source=broken_overlay}
+sweepers.plans := [("77", broken)]
+expect(attempts() == 0, "Planning must not construct the audio graph")
+expect(not sweepers.arm("77", broken, 0.), "A failed overlay cannot be armed")
+expect(attempts() == 1, "An overlay is constructed once when armed")
+expect(not null.defined(sweepers.pending()) and list.is_empty(sweepers.plans()), "Construction failure releases the plan")
 print("Song spacing checks passed.")
 
 thread.run(delay=0.1, {shutdown()})

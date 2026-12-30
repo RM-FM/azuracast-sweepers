@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.1.3 - 2026-12-30
+
+### Improvements
+
+- Reduce Liquidsoap CPU overhead on long-running stations by building audio sources only for scheduled sweepers.
+- Update frontend dependencies to address security advisories.
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Required** to load the updated sweeper module.
+
 ## 2.1.2 - 2026-12-18
 
 ### Fixes
