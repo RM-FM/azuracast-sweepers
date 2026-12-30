@@ -118,6 +118,19 @@ foreach ([
 }
 check(Timing::fromArray(['cue_in' => 0, 'cue_out' => -2, 'fade_out' => 1], 12)->handover === 9.0, 'Relative cue-out.');
 check(Timing::fromArray(['cue_in' => 0, 'cue_out' => 10, 'amplify' => '-3 dB'], 12)->gainDb === -3.0, 'dB gain.');
+$rounded = Timing::fromMetadata([
+    'autocue_cue_in' => '0.00', 'autocue_cue_out' => '5.96', 'autocue_fade_out' => '0.36',
+], 5.956);
+check(
+    $rounded?->cueOut === 5.956 && abs($rounded->handover - 5.596) < 0.000001,
+    'Rounded AutoCue preserves the fade length at the file end.'
+);
+$window = ['cue_in' => 0, 'cue_out' => '5.96'];
+$roundedEnd = Timing::fromArray($window + ['cross_start_next' => '5.96'], 5.955);
+check($roundedEnd?->cueOut === 5.955 && $roundedEnd->handover === 5.955, 'Clamp a rounded explicit handover.');
+check(Timing::fromArray($window, 5.954) === null, 'Reject cue-out beyond the rounded duration.');
+check(Timing::fromArray($window + ['cross_start_next' => 5.97], 5.956) === null, 'Reject handover beyond cue-out.');
+check(Timing::fromArray(['cue_in' => 5.956, 'cue_out' => 5.96], 5.956) === null, 'Reject an empty clamped window.');
 $metadata = [
     'liq_cue_in' => '',
     'liq_cue_out' => '',

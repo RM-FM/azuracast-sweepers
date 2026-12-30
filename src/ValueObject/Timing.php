@@ -34,7 +34,12 @@ final readonly class Timing
             $cueOut = $duration + $cueOut;
         }
 
-        $handover = $data['cross_start_next'] ?? ($cueOut - (float)$fadeOut);
+        // AzuraCast can round AutoCue annotations to hundredths of a second.
+        if ($cueOut > $duration && $cueOut > round($duration, 2)) {
+            return null;
+        }
+        $end = min($cueOut, $duration);
+        $handover = $data['cross_start_next'] ?? ($end - (float)$fadeOut);
         $gain = str_replace(['dB', ' '], '', (string)($data['amplify'] ?? '0'));
         if (!is_numeric($handover) || !is_numeric($gain)) {
             return null;
@@ -44,13 +49,13 @@ final readonly class Timing
         $gain = (float)$gain;
         if (
             !is_finite($handover) || !is_finite($gain)
-            || $cueIn < 0 || $cueOut > $duration || $cueOut <= $cueIn
+            || $cueIn < 0 || $end <= $cueIn
             || (float)$fadeOut < 0 || $handover <= $cueIn || $handover > $cueOut || abs($gain) > 40
         ) {
             return null;
         }
 
-        return new self($cueIn, $cueOut, $handover, $gain);
+        return new self($cueIn, $end, min($handover, $end), $gain);
     }
 
     // ReplayGain counts only where the station applies it to songs as well.
