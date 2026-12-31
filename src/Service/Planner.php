@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Plugin\AzuracastSweepers\ValueObject\Links;
 use Plugin\AzuracastSweepers\ValueObject\Selection;
 use Plugin\AzuracastSweepers\ValueObject\Settings;
+use Plugin\AzuracastSweepers\ValueObject\SweeperRoute;
 use Throwable;
 
 final readonly class Planner
@@ -167,6 +168,8 @@ final readonly class Planner
             $links = $settings->links->withShared($this->media->sharedTracks($station, $settings));
             $history = $data['history'] ?? [];
             $lastSweeperAt = self::lastSweeperAt($data['log'] ?? []);
+            $jinglePlaylists = $route->sequence->enabled()
+                ? $this->media->jinglePlaylists($station, $active) : [];
 
             foreach ($jingles as $jingle) {
                 if ($jingle->id === $song->id) {
@@ -213,6 +216,7 @@ final readonly class Planner
 
                 $candidates[] = [
                     'id' => $jingle->id,
+                    'playlist_ids' => $jinglePlaylists[$jingle->id] ?? [],
                     'last_played' => $links->lastPlayed($history, $jingle->id),
                     // Mirrors the jingle side: a group whose linked jingle followed the last sweeper waits.
                     'held' => $lastSweeperAt !== null && $links->heardSince($history, $jingle->id, $lastSweeperAt),
@@ -224,9 +228,12 @@ final readonly class Planner
             }
             $availableIntro = $intro !== null && $intro > $cueIn
                 ? max(0.0, $intro - $cueIn - $settings->margin) : 0.0;
-            $candidates = Selection::order($candidates, $availableIntro, $settings);
-            if ($candidates !== []) {
-                $candidate = $candidates[0];
+            $order = static fn(array $eligible): array => Selection::order($eligible, $availableIntro, $settings);
+            [$candidate, $turn] = $route->sequence->enabled()
+                ? $route->sequence->choose($candidates, self::takenTurns($data, $route, $active), $active, $order)
+                    ?? [null, null]
+                : [$order($candidates)[0] ?? null, null];
+            if ($candidate !== null) {
                 $jingle = $candidate['jingle'];
                 $timing = $candidate['timing'];
                 $fit = $candidate['fit'];
@@ -261,6 +268,9 @@ final readonly class Planner
                     'fingerprint' => $fingerprint,
                     'played' => false,
                     'payload' => $result,
+                    ...($turn === null ? [] : ['sequence' => [
+                        'steps' => $route->sequence->toArray(), 'turn' => $turn, 'active' => $active,
+                    ]]),
                 ];
 
                 return $decide('planned');
@@ -549,6 +559,7 @@ final readonly class Planner
                     ];
                     $data['route_cooldowns'][$routeKey] = $cooldown;
                 }
+                $data = self::takeTurn($data, $plan);
             }
             $played = [
                 'result' => 'played',
@@ -583,6 +594,46 @@ final readonly class Planner
         } elseif ($type === 'release') {
             unset($data['plans'][$token]);
         }
+
+        return $data;
+    }
+
+    /**
+     * @param list<int> $active
+     * @return list<int> Turns played in this round, including those reserved for upcoming songs.
+     */
+    private static function takenTurns(array $data, SweeperRoute $route, array $active): array
+    {
+        $steps = $route->sequence->toArray();
+        $saved = $data['sequences'][$route->key] ?? [];
+        $taken = ($saved['steps'] ?? null) === $steps ? $saved['taken'] : [];
+        foreach ($data['plans'] ?? [] as $plan) {
+            if (
+                !($plan['played'] ?? false) && ($plan['route_key'] ?? null) === $route->key
+                && ($plan['sequence']['steps'] ?? null) === $steps
+            ) {
+                $taken = $route->sequence->take($taken, $plan['sequence']['turn'], $active);
+            }
+        }
+
+        return $taken;
+    }
+
+    private static function takeTurn(array $data, array $plan): array
+    {
+        $route = isset($plan['sequence'])
+            ? Settings::fromArray($data['settings'] ?? [])->route((string)$plan['route_key']) : null;
+        $steps = $route?->sequence->toArray();
+        // The sequence may have been changed since this sweeper was planned.
+        if ($route === null || $plan['sequence']['steps'] !== $steps) {
+            return $data;
+        }
+        $saved = $data['sequences'][$route->key] ?? [];
+        $taken = ($saved['steps'] ?? null) === $steps ? $saved['taken'] : [];
+        $data['sequences'][$route->key] = [
+            'steps' => $steps,
+            'taken' => $route->sequence->take($taken, $plan['sequence']['turn'], $plan['sequence']['active']),
+        ];
 
         return $data;
     }

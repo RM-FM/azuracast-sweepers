@@ -41,7 +41,7 @@ final readonly class Arranger
         $data = $this->state->read($station->getRadioConfigDir());
         $settings = Settings::fromArray($data['settings'] ?? []);
         if (
-            !$settings->enabled || (!$settings->swapForIntro && !$settings->swapFromPlaylist)
+            !$settings->enabled || !$settings->arrangesQueue()
             || $measurements === []
         ) {
             return $none;
@@ -72,8 +72,10 @@ final readonly class Arranger
         // Reservations the module will drop for spacing must not relax the repeat protection.
         $playing = Arrangement::playing($rows, $gap, $settings);
         if (isset($plans[$counted])) {
+            $route = $settings->route((string)($plans[$counted]['route_key'] ?? ''));
             if (
                 !$releaseSpacing || ($gap['previous_song'] && (!$gap['previous_clear']
+                    || !($route->followSpacing ?? true)
                     || ($gap['songs_since_jingle'] >= $settings->songsAfterJingle
                         && $gap['songs_since_sweeper'] >= $settings->songsAfterSweeper)))
             ) {

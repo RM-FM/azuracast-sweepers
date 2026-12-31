@@ -4,6 +4,7 @@
             <span class="form-label d-block">Sweeper pool</span>
             <PlaylistPicker :id="'sweepers-route-pool-' + id" v-model="route.playlist_ids" :title="title + ' sweeper pool'" :playlists="playlists" :label="label" />
             <div class="form-text">{{ poolHelp }} Disabled playlists are skipped.</div>
+            <SweeperSequence v-if="route.playlist_ids.length > 1 || route.sequence?.length" :id="id" class="mt-3" :steps="route.sequence ?? []" :playlist-ids="route.playlist_ids" :playlists="playlists" :label="label" :gap="Number(gap) || 0" @update:steps="route.sequence = $event" />
         </div>
         <div class="col-12 col-lg-6">
             <div class="row g-3">
@@ -55,12 +56,14 @@
 <script setup>
 import { computed } from "vue";
 import PlaylistPicker from "./PlaylistPicker.vue";
+import SweeperSequence from "./SweeperSequence.vue";
 
 const props = defineProps({
     route: { type: Object, required: true },
     title: { type: String, required: true },
     playlists: { type: Array, required: true },
     label: { type: Function, required: true },
+    gap: { type: [Number, String], default: 0 },
 });
 
 const id = computed(() => props.route.key.replace(/[^a-z0-9_-]/gi, "-"));

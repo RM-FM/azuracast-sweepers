@@ -52,8 +52,8 @@
                     <div class="row g-4 mt-0">
                     <fieldset class="form-group col-12" aria-describedby="sweepers-pool-help">
                         <legend>Sweeper Pool</legend>
-                        <p id="sweepers-pool-help" class="form-text">Sweepers for all songs. Listener requests and songs from playlists with their own rule can use other sweepers on the Sweeper Rules tab. Schedules still apply; playlists in the same pool share one rotation.</p>
-                        <SweeperRoute v-if="defaultRoute" :route="defaultRoute" title="Default" :playlists="playlists" :label="playlistLabel" />
+                        <p id="sweepers-pool-help" class="form-text">Sweepers for all songs. Listener requests and songs from playlists with their own rule can use other sweepers on the Sweeper Rules tab. Schedules still apply; playlists in the same pool share one rotation or take turns in a sequence.</p>
+                        <SweeperRoute v-if="defaultRoute" :route="defaultRoute" title="Default" :playlists="playlists" :label="playlistLabel" :gap="settings.sweeper_gap" />
                     </fieldset>
 
                     <fieldset class="form-group col-12">
@@ -74,7 +74,7 @@
                     <fieldset v-if="requestRoute" class="form-group col-12" data-route-key="listener_request">
                         <legend>Listener Requests</legend>
                         <p class="form-text">Sweepers for songs that listeners requested, for example one that announces the request.</p>
-                        <SweeperRoute :route="requestRoute" title="Listener Request" :playlists="playlists" :label="playlistLabel" />
+                        <SweeperRoute :route="requestRoute" title="Listener Request" :playlists="playlists" :label="playlistLabel" :gap="settings.sweeper_gap" />
                     </fieldset>
 
                     <fieldset class="form-group col-12">
@@ -90,7 +90,7 @@
                                 </h3>
                                 <div v-show="isRuleOpen(route.key)" :id="'sweepers-rule-' + routeId(route.key)" class="accordion-collapse" role="region" :aria-labelledby="'sweepers-rule-toggle-' + routeId(route.key)">
                                     <div class="accordion-body">
-                                        <SweeperRoute :route="route" :title="routeTitle(route.key)" :playlists="playlists" :label="playlistLabel" />
+                                        <SweeperRoute :route="route" :title="routeTitle(route.key)" :playlists="playlists" :label="playlistLabel" :gap="settings.sweeper_gap" />
                                         <div class="buttons mt-3">
                                             <button type="button" class="btn btn-sm btn-danger" :aria-label="'Remove ' + routeTitle(route.key) + ' rule'" @click="removePlaylistRule(route.key)"><Icon name="delete" /><span>Remove Rule</span></button>
                                         </div>
@@ -928,7 +928,7 @@ function makeSweeperRoute(key, playlistIds = []) {
     const request = key === "listener_request";
     return {
         key, playlist_ids: playlistIds, pre_roll: request, cooldown_songs: 0, cooldown_minutes: 0,
-        follow_spacing: !request, counts_for_spacing: !request,
+        follow_spacing: !request, counts_for_spacing: !request, sequence: [],
     };
 }
 
@@ -978,6 +978,7 @@ function routeSummary(route) {
     const count = route.playlist_ids.length;
     const parts = [count ? `${count} sweeper playlist${count === 1 ? "" : "s"}` : "No sweepers"];
     if (count) parts.push(route.pre_roll ? "Pre-roll allowed" : "Intro only");
+    if (count && route.sequence?.length) parts.push("Sequence");
     if (count && route.follow_spacing === false) parts.push("Ignores song spacing");
     if (route.cooldown_songs > 0) parts.push(`${route.cooldown_songs} song${route.cooldown_songs === 1 ? "" : "s"} apart`);
     if (route.cooldown_minutes > 0) parts.push(`${route.cooldown_minutes} min apart`);

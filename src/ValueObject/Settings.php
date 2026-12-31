@@ -125,7 +125,8 @@ final readonly class Settings
                 $default = new SweeperRoute(
                     SweeperRoute::DEFAULT,
                     array_values(array_unique($sweeperIds, SORT_REGULAR)),
-                    $default->preRoll
+                    $default->preRoll,
+                    sequence: $default->sequence
                 );
                 $routes = array_map(
                     static fn(SweeperRoute $route): SweeperRoute => $route->key === SweeperRoute::DEFAULT
@@ -232,6 +233,16 @@ final readonly class Settings
                 ...$this->allSweeperPlaylistIds(), ...$this->jinglePlaylistIds,
             ])),
         ];
+    }
+
+    // Whether the queue is checked before each song: for song matching, or because a sequence needs
+    // reservations that will not play released before the next turn is planned.
+    public function arrangesQueue(): bool
+    {
+        return $this->swapForIntro || $this->swapFromPlaylist || array_any(
+            $this->sweeperRoutes,
+            static fn(SweeperRoute $route): bool => $route->sequence->enabled()
+        );
     }
 
     public function allSweeperPlaylistIds(): array

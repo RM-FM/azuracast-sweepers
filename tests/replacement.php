@@ -272,6 +272,8 @@ namespace {
             throw new RuntimeException($message);
         }
     };
+    $check($library->trackCounts([1, 2]) === [1 => 7], 'Files are counted per playlist; empty playlists are left out.');
+    $check($library->trackCounts([]) === [], 'Without playlists nothing is counted.');
     $settings = new Settings(swapFromPlaylist: true);
     $snapshot = static fn(): array => [
         'id' => $target->id, 'playlist_id' => $playlist->id, 'media_id' => $target->media_id,

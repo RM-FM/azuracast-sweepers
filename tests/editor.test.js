@@ -89,8 +89,8 @@ globalThis.fetch = async (url, options) => {
             replacement_limit: 2,
             excluded_playlist_ids: [], sweeper_gap: 1, ...settingsOverride,
         }, playlists: [
-            { id: 10, name: "Sweepers", enabled: true, scheduled: false, source: "songs" },
-            { id: 11, name: "Christmas", enabled: true, scheduled: true, source: "songs" },
+            { id: 10, name: "Sweepers", enabled: true, scheduled: false, source: "songs", tracks: 5 },
+            { id: 11, name: "Christmas", enabled: true, scheduled: true, source: "songs", tracks: 1 },
             { id: 12, name: "Retired", enabled: false, scheduled: false, source: "remote_url" },
         ], jingle_playlists: [
             { id: 20, name: "Station IDs", is_jingle: true, source: "songs" }, { id: 21, name: "Promos", is_jingle: false, source: "playlists" },
@@ -677,8 +677,46 @@ test("settings save spacing, playlist selection, longest fit and nullable delay"
         await settle();
         assert.equal(addButton.getAttribute("aria-expanded"), "false", "Clicking outside closes the dropdown");
         assert.deepEqual((await submit()).playlist_ids, [11], "Removing a label updates the Default pool");
+        assert.equal(document.getElementById("sweepers-order-sequence-default"), null, "One playlist needs no order");
         await check(defaultPoolId + "-10");
         assert.deepEqual((await submit()).playlist_ids, [11, 10], "The Default pool stays in the legacy field");
+        const defaultSequence = async () => (await submit()).sweeper_routes.find((route) => route.key === "default").sequence;
+        const choose = async (id) => {
+            document.getElementById(id).dispatchEvent(new Event("change", { bubbles: true }));
+            await settle();
+        };
+        const pressButton = async (label) => {
+            document.querySelector(`.sweepers-sequence [aria-label="${label}"]`).click();
+            await settle();
+        };
+        const repeatWarning = () => document.querySelector('[data-sequence-warning="repeat"]');
+        assert.ok(document.getElementById("sweepers-order-shared-default").hasAttribute("checked"), "Playlists share one rotation by default");
+        assert.deepEqual(await defaultSequence(), []);
+        await choose("sweepers-order-sequence-default");
+        await pressButton("Move step 2 up");
+        const firstCount = document.getElementById("sweepers-step-default-0");
+        firstCount.value = "2";
+        firstCount.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+        assert.deepEqual(await defaultSequence(), [{ playlist_id: 10, count: 2 }, { playlist_id: 11, count: 1 }],
+            "The sequence saves its order and the sweepers per turn");
+        assert.equal(document.querySelector("[data-sequence-preview]").textContent,
+            "One round: Sweepers → Sweepers → Christmas (scheduled)", "The preview spells out one round");
+        assert.equal(repeatWarning(), null, "A repeat after two other sweepers satisfies the default rule");
+        await change("Other sweepers before a repeat", "3");
+        assert.match(repeatWarning().textContent, /Not enough sweepers in Christmas \(scheduled\).*at 3/s);
+        await change("Other sweepers before a repeat", "1");
+        assert.ok(document.querySelector('.sweepers-sequence [aria-label="Remove step 1"]').disabled,
+            "The only turn of a playlist is removed through the pool");
+        await pressButton("Add a turn for Sweepers");
+        await pressButton("Remove step 1");
+        assert.deepEqual(await defaultSequence(), [{ playlist_id: 11, count: 1 }, { playlist_id: 10, count: 1 }]);
+        await check(defaultPoolId + "-12");
+        assert.equal((await defaultSequence()).at(-1).playlist_id, 12, "A playlist added to the pool gets a turn");
+        await check(defaultPoolId + "-12", false);
+        assert.equal((await defaultSequence()).length, 2, "A playlist removed from the pool loses its turns");
+        await choose("sweepers-order-shared-default");
+        assert.deepEqual(await defaultSequence(), [], "Shared rotation removes the sequence");
         const rulePickerId = "sweepers-playlist-rule";
         await openPicker(rulePickerId);
         assert.equal(document.getElementById(rulePickerId + "-toggle").textContent.trim(), "Add Playlist Rule",

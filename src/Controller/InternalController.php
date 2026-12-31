@@ -128,7 +128,7 @@ final readonly class InternalController
                 (float)$budget / 2
             );
         }
-        if (!$settings->enabled || (!$settings->swapForIntro && !$settings->swapFromPlaylist)) {
+        if (!$settings->enabled || !$settings->arrangesQueue()) {
             return $response->withJson(['moved' => '', 'before' => '', 'replaced' => '']);
         }
         // Link sync and song matching share the budget the module waits for.

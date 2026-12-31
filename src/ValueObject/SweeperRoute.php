@@ -23,7 +23,8 @@ final readonly class SweeperRoute
         public int $cooldownSongs = 0,
         public int $cooldownMinutes = 0,
         ?bool $followSpacing = null,
-        ?bool $countsForSpacing = null
+        ?bool $countsForSpacing = null,
+        public Sequence $sequence = new Sequence()
     ) {
         if (!array_is_list($playlistIds)) {
             throw new InvalidArgumentException('Invalid route playlist IDs.');
@@ -44,6 +45,9 @@ final readonly class SweeperRoute
             ))
         ) {
             throw new InvalidArgumentException('Invalid sweeper route.');
+        }
+        if ($sequence->enabled() && !$sequence->covers($playlistIds)) {
+            throw new InvalidArgumentException('A sequence must use exactly the playlists of its sweeper pool.');
         }
     }
 
@@ -73,7 +77,8 @@ final readonly class SweeperRoute
             $cooldownSongs,
             $cooldownMinutes,
             $followSpacing,
-            $countsForSpacing
+            $countsForSpacing,
+            Sequence::fromArray($data['sequence'] ?? [])
         );
     }
 
@@ -100,6 +105,7 @@ final readonly class SweeperRoute
             'cooldown_minutes' => $this->cooldownMinutes,
             'follow_spacing' => $this->followSpacing,
             'counts_for_spacing' => $this->countsForSpacing,
+            'sequence' => $this->sequence->toArray(),
         ];
     }
 

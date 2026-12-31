@@ -253,6 +253,7 @@ Defaults for a new installation:
 | Sweeper playlists | None (nothing plays until one is selected) |
 | Songs without sweeper after a jingle / after a sweeper / before a jingle | 1 / 1 / 0 |
 | Count Jingle Mode playlists | On |
+| Playlist order | Shared rotation |
 | Other sweepers before a repeat | 1 |
 | Prefer the longest fitting sweepers | Off (tolerance 20%) |
 | Move a song with an intro forward | Off (sequential playlists: off) |
@@ -268,8 +269,24 @@ Defaults for a new installation:
 
 - **Sweeper playlists:** select one or more Advanced playlists. A playlist with an
   AzuraCast schedule is used only during its time slots; one without a schedule is
-  always used. Active playlists share one rotation and repeat rule; a sweeper in
-  several of them counts once. Disabled playlists are skipped.
+  always used. Active playlists share one repeat rule and, unless a sequence is set,
+  one rotation; a sweeper in several of them counts once. Disabled playlists are
+  skipped.
+- **Playlist order:** with **Shared rotation** the sweeper heard longest ago plays next,
+  whatever its playlist. With **Sequence** the playlists of a pool take turns, for
+  example 2 × A, then 1 × B; a playlist can have several turns. The default pool,
+  listener requests and each playlist rule have their own sequence.
+  - The sequence only decides the playlist. Within it, rotation, repeat protection,
+    links, longest fit and timing work as usual.
+  - Only sweepers actually heard use up a turn. Progress survives restarts and starts
+    over when the sequence is changed.
+  - If no sweeper of the next playlist fits or may play yet, the following one in the
+    sequence plays instead, or any other from the pool if all others had their turn.
+    The skipped playlist stays next.
+  - Turns of playlists outside their schedule are skipped. When the time slot starts,
+    the playlist joins the current round.
+  - **Other sweepers before a repeat** outranks the sequence. Settings warns when a
+    playlist has too few sweepers for it.
 - **Spacing rules:** all three rules must allow a sweeper; `0` turns a rule off.
   "Before a jingle" looks ahead in the AutoDJ queue, so its maximum is the queue length.
 - **Jingles:** tracks from Jingle Mode playlists, additional jingle playlists and

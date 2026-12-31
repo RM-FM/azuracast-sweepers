@@ -120,7 +120,8 @@ Forward moves set `moved` and `before`; replacements set only `replaced`, retain
 the target queue ID and playlist chain. All are empty when nothing changed.
 Modules supporting spacing-reservation cancellation send `release_spacing: true`.
 The response may then include `released`, a list of fetched queue tokens whose
-reservations cannot survive the spacing rules. Matching may use those sweepers,
+reservations cannot survive the spacing rules. Without song matching this
+is done only while a rule uses a `sequence`. Matching may use those sweepers,
 but the server retains their reservations until acknowledged. The module cancels
 the listed local plans and sends their release events through `heartbeat` before
 fetching and planning the matched song. Older modules keep the conservative
@@ -236,11 +237,14 @@ playlists active now: enabled and inside one of their AzuraCast schedule items
 (checked with AzuraCast's scheduler, without its queue-resetting special rules), or
 without any schedule. All active playlists form one pool: each file counts once,
 rotation follows the shared play history and `sweeper_gap` counts across them.
+Each entry of `sweeper_routes` accepts `sequence`, a list of up to 50 steps
+`{"playlist_id": 10, "count": 2}` with `count` 1–20. Empty (default) means shared
+rotation; otherwise its playlists must be exactly those in the entry's `playlist_ids`.
 When playlists are selected but none is active, the timeline reports `off_schedule`.
 Deleted or no longer Advanced playlists are skipped at runtime and rejected on save.
 
-The panel state supplies Advanced `playlists` for sweeper selection (with `enabled`
-and `scheduled`), all station
+The panel state supplies Advanced `playlists` for sweeper selection (with `enabled`,
+`scheduled` and the number of `tracks`), all station
 `jingle_playlists` for spacing classification and the effective `queue_length`
 (`max(autodj_queue_length, 2)`). Foreign or missing jingle playlist IDs and a
 `songs_before_jingle` above `queue_length` are rejected before saving. A saved

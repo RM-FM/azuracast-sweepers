@@ -122,7 +122,7 @@ final class Arrangement
     {
         $playing = [];
         foreach (self::walk($rows, $gap, $settings) as $step) {
-            if ($step['row']['sent'] && $step['allowed'] && $step['row']['planned']) {
+            if ($step['plays']) {
                 $playing[] = (string)$step['row']['id'];
             }
         }
@@ -131,7 +131,7 @@ final class Arrangement
     }
 
     /**
-     * @return iterable<int, array{row: array, song: bool, allowed: bool}>
+     * @return iterable<int, array{row: array, song: bool, allowed: bool, plays: bool}>
      */
     private static function walk(array $rows, array $gap, Settings $settings): iterable
     {
@@ -160,9 +160,11 @@ final class Arrangement
             $previousClear = $song;
             $allowed = $song && $sinceJingle >= $settings->songsAfterJingle
                 && $sinceSweeper >= $settings->songsAfterSweeper;
-            yield $index => ['row' => $row, 'song' => $song, 'allowed' => $allowed];
+            $route = $settings->routeFor($row['playlist_id'], $row['request_id'] !== null);
             // Already sent: its saved plan decides.
-            if ($row['sent'] && $allowed && $row['planned']) {
+            $plays = $row['sent'] && $row['planned'] && $song && ($allowed || !$route->followSpacing);
+            yield $index => ['row' => $row, 'song' => $song, 'allowed' => $allowed, 'plays' => $plays];
+            if ($plays && $route->countsForSpacing) {
                 $sinceSweeper = 0;
                 $previousClear = false;
             }

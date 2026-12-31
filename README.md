@@ -139,13 +139,15 @@ The five tabs are **General**, **Sweeper Rules**, **Spacing & Jingles**,
 - Select playlists with **Add Playlist**; uncheck an entry or remove its tag to deselect it.
 - Optionally give listener requests or songs from a playlist their own sweepers under
   **Sweeper Rules**.
+- Optionally let the playlists of a pool take turns in a **Sequence**, for example two
+  sweepers from one playlist, then one from another.
 - Set spacing around jingles and sweepers. A value of `0` turns that spacing rule off.
 - Optionally link sweepers and jingles that say the same, so they share one rotation.
 - Optionally move or swap songs to find a fitting intro; both options are off by default.
 - Adjust ducking and optional reverb, using the preview to check the sound.
 
 Scheduled sweeper playlists follow their AzuraCast schedules. Several active
-playlists share one rotation; live DJs are never overlaid. You do not need to change
+playlists share one rotation or follow your sequence; live DJs are never overlaid. You do not need to change
 your station's AutoCue setup.
 
 The page provides help for each option. See [settings reference](docs/ADVANCED.md#settings-reference)

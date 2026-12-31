@@ -131,6 +131,25 @@ final readonly class Media
         return $this->em->getRepository(StationPlaylist::class)->findBy($criteria, ['name' => 'ASC']);
     }
 
+    /**
+     * @param list<int> $playlistIds
+     * @return array<int, int> Number of files by playlist ID; empty playlists are left out.
+     */
+    public function trackCounts(array $playlistIds): array
+    {
+        if ($playlistIds === []) {
+            return [];
+        }
+
+        return array_map('intval', array_column($this->em->createQuery(
+            <<<'DQL'
+                SELECT sp.id, COUNT(spm.id) AS tracks
+                FROM App\Entity\StationPlaylistMedia spm JOIN spm.playlist sp
+                WHERE sp.id IN (:ids) GROUP BY sp.id
+            DQL
+        )->setParameter('ids', $playlistIds)->getArrayResult(), 'tracks', 'id'));
+    }
+
     public function validateJinglePlaylists(Station $station, array $ids): void
     {
         foreach ($ids as $id) {
@@ -155,6 +174,22 @@ final readonly class Media
         }
 
         return array_values($unique);
+    }
+
+    /**
+     * @param list<int> $playlistIds
+     * @return array<int, list<int>> The given sweeper playlists each file is in, by media ID.
+     */
+    public function jinglePlaylists(Station $station, array $playlistIds): array
+    {
+        $result = [];
+        foreach ($this->sweeperPlaylists($station, $playlistIds) as $playlist) {
+            foreach ($playlist->media_items as $entry) {
+                $result[$entry->media_id][] = $playlist->id;
+            }
+        }
+
+        return $result;
     }
 
     /**

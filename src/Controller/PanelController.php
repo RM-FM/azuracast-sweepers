@@ -76,6 +76,8 @@ final readonly class PanelController
     {
         $station = $request->getStation();
         $data = $this->state->read($station->getRadioConfigDir());
+        $playlists = $this->media->playlists($station);
+        $tracks = $this->media->trackCounts(array_map(static fn($playlist): int => $playlist->id, $playlists));
         $canRestart = $request->getAcl()->isAllowed(StationPermissions::Broadcasting, $station);
 
         return $response->withHeader('Cache-Control', 'no-store')->withJson([
@@ -102,7 +104,8 @@ final readonly class PanelController
                 'enabled' => $playlist->is_enabled,
                 'scheduled' => $playlist->schedule_items->count() > 0,
                 'source' => $playlist->source->value,
-            ], $this->media->playlists($station)),
+                'tracks' => $tracks[$playlist->id] ?? 0,
+            ], $playlists),
             'jingle_playlists' => array_map(static fn($playlist): array => [
                 'id' => $playlist->id,
                 'name' => $playlist->name,

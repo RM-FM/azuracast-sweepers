@@ -1,5 +1,22 @@
 # Release notes
 
+## 2.2.0 - Pending
+
+### Features
+
+- **Sweeper sequence:** let the playlists of a sweeper pool take turns, for example two
+  sweepers from one playlist, then one from another. Schedules, spacing and repeat
+  protection still apply; if a playlist has no fitting sweeper, another one fills in.
+
+### Fixes
+
+- With song matching on, listener requests and playlist rules that ignore song spacing
+  no longer lose their prepared sweeper to the spacing rules.
+
+### Update notes
+
+- **AzuraCast Broadcast (Liquidsoap) restart: Not required**; the Liquidsoap module and generated configuration are unchanged.
+
 ## 2.1.4 - 2026-12-30
 
 ### Fixes

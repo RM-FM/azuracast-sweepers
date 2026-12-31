@@ -23,6 +23,7 @@
       "php tests/routes.php",
       "php tests/arranger.php",
       "php tests/reservations.php",
+      "php tests/sequence.php",
       "php tests/settings.php",
       "php tests/release.php",
       "php tests/detector.php"
