@@ -144,6 +144,8 @@ jobs:
       - run: node tests/bundle-smoke.js
       - name: Check setup workflow without restarting services
         run: bash tests/setup.sh
+      - name: Check unattended updates without restarting services
+        run: bash tests/update.sh
 
   liquidsoap:
     needs: check-plan

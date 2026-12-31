@@ -7,11 +7,16 @@
 - **Sweeper sequence:** let the playlists of a sweeper pool take turns, for example two
   sweepers from one playlist, then one from another. Schedules, spacing and repeat
   protection still apply; if a playlist has no fitting sweeper, another one fills in.
+- **Automatic updates:** `bin/update.sh` installs the newest release unattended, for
+  example from a systemd timer. It never interrupts broadcasting, confirms the version
+  AzuraCast reports and says whether broadcasting needs a restart.
 
 ### Fixes
 
 - With song matching on, listener requests and playlist rules that ignore song spacing
   no longer lose their prepared sweeper to the spacing rules.
+- Setup without a terminal no longer changes the Compose override when applying it
+  would interrupt broadcasting.
 
 ### Update notes
 

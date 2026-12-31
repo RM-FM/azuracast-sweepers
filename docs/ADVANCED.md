@@ -72,7 +72,10 @@ prompts remain visible.
   `docker compose up -d`.
 
 Answering no leaves the files prepared and prints the command to run later.
-Noninteractive runs never recreate or start containers. After applying, setup waits
+Noninteractive runs never recreate or start containers; when that would be needed,
+they stop before changing any file. `bash bin/setup.sh --check` changes nothing and
+exits with 0 when an update can be applied without interrupting broadcasting, or 3
+when it needs a container recreation or start. After applying, setup waits
 up to ten minutes for the PHP services and clears the route cache. It does not
 enable sweepers in station settings.
 
@@ -238,6 +241,58 @@ on PHP reloads. If AzuraCast is stopped, pull and build first, then use the
 Finally check **Sweepers → Settings** on each station. Restart broadcasting only
 when the module status or release notes require it. Settings and intro values are
 preserved.
+
+## Automatic updates
+
+`bin/update.sh` installs the newest release on `main` without supervision. It is
+meant for a systemd timer or cron job running as root (root is needed to update an
+installed Intro Detector).
+
+- It looks only at release tags on `main`; unreleased commits are never installed.
+- Before changing anything it runs `bin/setup.sh --check`. If applying the release
+  would recreate or start AzuraCast, it reports that and changes nothing; update in
+  a terminal instead.
+- Otherwise it fast-forwards the checkout to the release tag, runs the setup script
+  and then asks AzuraCast inside the web container for the installed version and
+  commit. It fails unless they match the release. An interrupted or failed update
+  is completed on the next run.
+- It never restarts broadcasting. It prints whether the releases since the previous
+  version require an **AzuraCast Broadcast (Liquidsoap) restart**; restart each
+  station at a suitable time from **Sweepers → Settings**.
+- It refuses to run when the checkout is not on `main` or has local changes.
+
+Install a timer (adjust the path if AzuraCast is not in `/var/azuracast`):
+
+```bash
+cat > /etc/systemd/system/azuracast-sweepers-update.service <<'UNIT'
+[Unit]
+Description=Install the newest AzuraCast Sweepers release
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/azuracast/plugins/azuracast-sweepers/bin/update.sh
+UNIT
+cat > /etc/systemd/system/azuracast-sweepers-update.timer <<'UNIT'
+[Unit]
+Description=Check hourly for a new AzuraCast Sweepers release
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now azuracast-sweepers-update.timer
+```
+
+Runs without a new release print nothing. Check results with
+`journalctl -u azuracast-sweepers-update.service`.
 
 ## Settings reference
 

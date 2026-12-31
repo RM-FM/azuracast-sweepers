@@ -56,7 +56,8 @@ After updating, check whether Settings asks you to **Restart Broadcasting**.
 AzuraCast's own updater does not update this plugin.
 
 The [manual update procedure](docs/ADVANCED.md#manual-update) is available if you
-do not want to use the setup script.
+do not want to use the setup script. To install new releases automatically, see
+[automatic updates](docs/ADVANCED.md#automatic-updates).
 
 ## First station setup
 

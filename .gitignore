@@ -17,3 +17,5 @@
 !/docs/ADVANCED.md
 /.detector.json
 /.detector-declined
+/.update.lock
+/.update-pending
