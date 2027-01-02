@@ -11,6 +11,7 @@ final readonly class Sequence
 {
     public const int MAX_STEPS = 50;
     public const int MAX_COUNT = 20;
+    public const array START = ['upcoming' => [], 'last' => null];
 
     /** @var list<int> Playlist ID of every turn in one round. */
     private array $turns;
@@ -60,67 +61,156 @@ final readonly class Sequence
         return array_diff($playlistIds, $this->turns) === [] && array_diff($this->turns, $playlistIds) === [];
     }
 
-    /**
-     * @param list<int> $taken Turns already played in this round.
-     * @param list<int> $active Playlists that may play now; the turns of others are skipped.
-     * @return array<int, int> Playlist ID by turn, in order; a completed round starts over.
-     */
-    public function due(array $taken, array $active): array
+    public function playlistOf(int $turn): int
     {
-        $round = array_intersect($this->turns, $active);
+        return $this->turns[$turn];
+    }
 
-        return array_diff_key($round, array_flip($taken)) ?: $round;
+    // Whether the sequence itself plays this turn right after another one of the same playlist.
+    public function repeats(int $turn): bool
+    {
+        return $this->turns[$turn] === $this->turns[($turn === 0 ? count($this->turns) : $turn) - 1];
     }
 
     /**
-     * @param list<int> $taken
-     * @param list<int> $active
-     * @return list<int> The turns taken after playing this one.
+     * @param array{upcoming: list<int>, last: ?int} $state
+     * @param list<int> $active Playlists that may play now.
+     * @return ?int The playlist heard last, unless it has the next turn as well.
      */
-    public function take(array $taken, int $turn, array $active): array
+    public function resting(array $state, array $active): ?int
     {
-        if (!array_key_exists($turn, $this->due($taken, $active))) {
-            return $taken;
-        }
+        $open = $this->open($this->queue($state), $state['last'], $active);
 
-        return in_array($turn, $taken, true) ? [$turn] : [...$taken, $turn];
+        return in_array($state['last'], $active, true) && reset($open) !== $state['last'] ? $state['last'] : null;
     }
 
     /**
+     * Without an eligible sweeper for the next turn, the following one plays instead, preferably from another
+     * playlist than the one heard last.
+     *
      * @param list<array> $candidates Eligible sweepers with the playlist_ids they belong to.
-     * @param list<int> $taken
+     * @param array{upcoming: list<int>, last: ?int} $state
      * @param list<int> $active
      * @param callable(list<array>): list<array> $order
-     * @return array{0: array, 1: ?int}|null The sweeper and its turn; null when it only fills in for a turn
-     *     that has to wait.
+     * @return array{0: array, 1: int}|null The sweeper and its turn.
      */
-    public function choose(array $candidates, array $taken, array $active, callable $order): ?array
+    public function choose(array $candidates, array $state, array $active, callable $order): ?array
     {
-        $due = $this->due($taken, $active);
+        $queue = $this->queue($state);
+        $open = $this->open($queue, $state['last'], $active);
+        $next = array_key_first($open);
+        $preferred = array_filter(
+            $open,
+            static fn(int $playlistId, int $position): bool => $position === $next || $playlistId !== $state['last'],
+            ARRAY_FILTER_USE_BOTH
+        );
         foreach ([false, true] as $held) {
-            $eligible = array_values(array_filter(
-                $candidates,
-                static fn(array $candidate): bool => ($candidate['held'] ?? false) === $held
-            ));
-            foreach ($due as $turn => $playlistId) {
+            foreach ($preferred + $open as $position => $playlistId) {
                 $matching = array_values(array_filter(
-                    $eligible,
+                    $candidates,
                     static fn(array $candidate): bool => in_array($playlistId, $candidate['playlist_ids'], true)
+                        && ($candidate['held'] ?? false) === $held
                 ));
                 if ($matching !== []) {
-                    return [$order($matching)[0], $turn];
+                    return [$order($matching)[0], $queue[$position]];
                 }
-            }
-            if ($eligible !== []) {
-                return [$order($eligible)[0], null];
             }
         }
 
         return null;
     }
 
+    /**
+     * A turn played early swaps places with the one it stands in for. Turns of inactive playlists are passed and
+     * never made up for.
+     *
+     * @param array{upcoming: list<int>, last: ?int} $state
+     * @param list<int> $active
+     * @return array{upcoming: list<int>, last: ?int}
+     */
+    public function take(array $state, int $turn, array $active): array
+    {
+        $queue = $state['upcoming'];
+        if (!in_array($turn, $queue, true)) {
+            // Borrowed from the next round: each playlist carries over one open turn at most.
+            $carried = [];
+            foreach ($queue as $open) {
+                $carried[$this->turns[$open]] ??= $open;
+            }
+            $queue = [...array_values($carried), ...array_keys($this->turns)];
+        }
+        $open = $this->open($queue, $state['last'], $active);
+        $position = (int)array_search($turn, $queue, true);
+        $next = min(array_key_first($open) ?? $position, $position);
+        $upcoming = [];
+        for ($between = $next + 1; $between < $position; $between++) {
+            if (isset($open[$between]) || !in_array($this->turns[$queue[$between]], $active, true)) {
+                $upcoming[] = $queue[$between];
+            }
+        }
+        if ($next < $position && $this->turns[$queue[$next]] !== $this->turns[$turn]) {
+            $upcoming[] = $queue[$next];
+        }
+
+        return [
+            'upcoming' => $this->fromNextActive([...$upcoming, ...array_slice($queue, $position + 1)], $active),
+            'last' => $this->turns[$turn],
+        ];
+    }
+
     public function toArray(): array
     {
         return $this->steps;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function queue(array $state): array
+    {
+        return [...$state['upcoming'], ...array_keys($this->turns)];
+    }
+
+    /**
+     * Turns that count, by position. Where inactive playlists drop out, turns of one playlist that the sequence
+     * keeps apart would meet; they become a single one.
+     *
+     * @param list<int> $queue
+     * @param list<int> $active
+     * @return array<int, int> Playlist ID by position.
+     */
+    private function open(array $queue, ?int $last, array $active): array
+    {
+        $alone = count(array_unique(array_intersect($this->turns, $active))) < 2;
+        $open = [];
+        foreach ($queue as $position => $turn) {
+            $playlistId = $this->turns[$turn];
+            if (
+                in_array($playlistId, $active, true)
+                && ($alone || $playlistId !== $last || $this->repeats($turn))
+            ) {
+                $open[$position] = $last = $playlistId;
+            }
+        }
+
+        return $open;
+    }
+
+    /**
+     * @param list<int> $queue
+     * @param list<int> $active
+     * @return list<int>
+     */
+    private function fromNextActive(array $queue, array $active): array
+    {
+        foreach ([$queue, array_keys($this->turns)] as $turns) {
+            foreach ($turns as $position => $turn) {
+                if (in_array($this->turns[$turn], $active, true)) {
+                    return array_slice($turns, $position);
+                }
+            }
+        }
+
+        return [];
     }
 }

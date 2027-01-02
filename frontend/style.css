@@ -32,13 +32,16 @@
 }
 
 .sweepers-page .sweepers-sequence .sweepers-sequence-count {
-    flex: 0 0 4.5rem;
+    min-width: 4.5rem;
+}
+
+.sweepers-page .sweepers-sequence .shrink {
+    width: 1%;
+    white-space: nowrap;
 }
 
 .sweepers-page .sweepers-sequence .sweepers-sequence-name {
-    flex: 1 1 8rem;
-    min-width: 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 .sweepers-page .media-list .file-name {

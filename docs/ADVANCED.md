@@ -333,13 +333,25 @@ Defaults for a new installation:
   listener requests and each playlist rule have their own sequence.
   - The sequence only decides the playlist. Within it, rotation, repeat protection,
     links, longest fit and timing work as usual.
+  - Playlists outside their schedule are skipped, and nothing is made up for later. For
+    a playlist on every second turn, such as morning sweepers, enter it on every second
+    turn: `Standard, Morning, Channel, Morning` plays `Standard, Channel` the rest of
+    the day. Turns of one playlist that meet because another one dropped out become one.
+    Settings shows the resulting rounds.
+  - When a time slot starts, the next sweeper comes from another playlist first; the
+    sequence then continues at its current position.
   - Only sweepers actually heard use up a turn. Progress survives restarts and starts
     over when the sequence is changed.
-  - If no sweeper of the next playlist fits or may play yet, the following one in the
-    sequence plays instead, or any other from the pool if all others had their turn.
-    The skipped playlist stays next.
-  - Turns of playlists outside their schedule are skipped. When the time slot starts,
-    the playlist joins the current round.
+  - If no sweeper of the next playlist fits or may play yet, the following one plays
+    instead and both swap places. A playlist with a schedule never plays twice in a row
+    that way; the song then gets no sweeper if no other one fits.
+  - If a sweeper is cancelled after the one behind it was prepared, for example by a skip
+    or an upcoming jingle, a scheduled playlist could follow itself. That second sweeper
+    is withdrawn. The timeline names the reason; the Liquidsoap log reports it like a
+    sweeper cancelled for a jingle.
+  - Schedules are checked when a song is prepared, usually one or two songs ahead. The
+    first sweepers after the start or end of a time slot can still follow the previous
+    state.
   - **Other sweepers before a repeat** outranks the sequence. Settings warns when a
     playlist has too few sweepers for it.
 - **Spacing rules:** all three rules must allow a sweeper; `0` turns a rule off.

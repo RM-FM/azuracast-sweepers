@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sequenceWarnings, syncSteps } from "../frontend/sequence.js";
+import { sequenceRounds, sequenceWarnings, syncSteps } from "../frontend/sequence.js";
 
 const step = (playlist_id, count = 1) => ({ playlist_id, count });
 const playlist = (id, tracks, scheduled = false, enabled = true) => ({ id, tracks, scheduled, enabled });
@@ -26,4 +26,21 @@ test("the sequence warning also covers the time outside a schedule", () => {
     assert.deepEqual(sequenceWarnings(steps, [playlist(1, 1), playlist(2, 4), playlist(3, 4, true)], 3).tooSmall, [1]);
     assert.deepEqual(sequenceWarnings(steps, [playlist(1, 1), playlist(2, 4), playlist(3, 4, false, false)], 1).tooSmall, []);
     assert.deepEqual(sequenceWarnings([step(1, "")], [playlist(1, 1)], 1).tooSmall, [], "An unfinished input is ignored");
+});
+
+test("rounds leave out inactive playlists without bringing turns of one playlist together", () => {
+    const playlists = [playlist("S", 9), playlist("M", 4, true), playlist("N", 5, true), playlist("K", 9)];
+    const rounds = (order, used = playlists) => sequenceRounds([...order].map((id) => step(id)), used)
+        .map(({ without, turns }) => [without.join(""), turns.join("")]);
+    assert.deepEqual(rounds("SMNMKMNM"), [["", "SMNMKMNM"], ["M", "SNKN"], ["N", "SMKM"], ["MN", "SK"]]);
+    assert.deepEqual(rounds("MSMN"), [["", "MSMN"], ["M", "SN"], ["N", "SM"], ["MN", "S"]], "Also at the end of a round");
+    assert.deepEqual(sequenceRounds([step("S", 2), step("N")], playlists)[1].turns, ["S", "S"], "Intended repeats stay");
+    assert.deepEqual(rounds("SK"), [["", "SK"]]);
+});
+
+test("the sequence warning counts joined turns only once", () => {
+    const steps = [..."SMNMKMNM"].map((id) => step(id));
+    const playlists = (morning) => [playlist("S", 9), playlist("M", morning, true), playlist("N", 5, true), playlist("K", 9)];
+    assert.deepEqual(sequenceWarnings(steps, playlists(4), 7).tooSmall, []);
+    assert.deepEqual(sequenceWarnings(steps, playlists(4), 8).tooSmall, ["M"]);
 });

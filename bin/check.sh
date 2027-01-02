@@ -22,6 +22,7 @@ if [[ -f vendor/autoload.php ]]; then
     "${php_command[@]}" tests/arranger.php
     "${php_command[@]}" tests/reservations.php
     "${php_command[@]}" tests/sequence.php
+    "${php_command[@]}" tests/dayparts.php
     "${php_command[@]}" tests/settings.php
     "${php_command[@]}" tests/release.php
     "${php_command[@]}" tests/detector.php

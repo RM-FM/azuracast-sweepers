@@ -9,6 +9,8 @@ use App\Entity\StationPlaylist;
 use App\Radio\AutoDJ\Scheduler;
 use DateTimeImmutable;
 use DateTimeZone;
+use Plugin\AzuracastSweepers\ValueObject\SweeperRoute;
+use Plugin\AzuracastSweepers\ValueObject\Turns;
 
 final readonly class Schedule
 {
@@ -30,6 +32,28 @@ final readonly class Schedule
         return self::filter(
             $this->media->sweeperPlaylists($station, $ids),
             fn(StationPlaylist $playlist): bool => $this->scheduler->isPlaylistScheduledToPlayNow($playlist, $now, true)
+        );
+    }
+
+    /**
+     * @param list<int> $active The rule's active playlists.
+     * @return list<int> Those that may play next: in a sequence, a playlist with a schedule never follows itself
+     *     unless the sequence says so.
+     */
+    public function playable(Station $station, SweeperRoute $route, array $active, array $data): array
+    {
+        $resting = $route->sequence->enabled()
+            ? $route->sequence->resting(Turns::state($data, $route, $active), $active) : null;
+
+        return $resting !== null && $this->timed($station, $resting)
+            ? array_values(array_diff($active, [$resting])) : $active;
+    }
+
+    public function timed(Station $station, int $id): bool
+    {
+        return array_any(
+            $this->media->sweeperPlaylists($station, [$id]),
+            static fn(StationPlaylist $playlist): bool => $playlist->schedule_items->count() > 0
         );
     }
 

@@ -700,15 +700,19 @@ test("settings save spacing, playlist selection, longest fit and nullable delay"
         await settle();
         assert.deepEqual(await defaultSequence(), [{ playlist_id: 10, count: 2 }, { playlist_id: 11, count: 1 }],
             "The sequence saves its order and the sweepers per turn");
-        assert.equal(document.querySelector("[data-sequence-preview]").textContent,
-            "One round: Sweepers → Sweepers → Christmas (scheduled)", "The preview spells out one round");
+        assert.deepEqual([...document.querySelectorAll("[data-sequence-preview] li")].map((line) => line.textContent),
+            ["One round: Sweepers → Sweepers → Christmas", "Without Christmas: Sweepers → Sweepers"],
+            "The preview spells out one round with and without scheduled playlists");
         assert.equal(repeatWarning(), null, "A repeat after two other sweepers satisfies the default rule");
         await change("Other sweepers before a repeat", "3");
         assert.match(repeatWarning().textContent, /Not enough sweepers in Christmas \(scheduled\).*at 3/s);
         await change("Other sweepers before a repeat", "1");
         assert.ok(document.querySelector('.sweepers-sequence [aria-label="Remove step 1"]').disabled,
             "The only turn of a playlist is removed through the pool");
+        document.getElementById("sweepers-add-turn-default").click();
+        await settle();
         await pressButton("Add a turn for Sweepers");
+        assert.equal(document.querySelector(".sweepers-sequence .dropdown-menu"), null, "Adding a turn closes the list");
         await pressButton("Remove step 1");
         assert.deepEqual(await defaultSequence(), [{ playlist_id: 11, count: 1 }, { playlist_id: 10, count: 1 }]);
         await check(defaultPoolId + "-12");

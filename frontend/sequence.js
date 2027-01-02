@@ -16,6 +16,33 @@ export function turnsOf(steps) {
     });
 }
 
+// Must match Sequence::open(): turns that meet only because inactive playlists drop out become one.
+function roundOf(steps, active) {
+    const turns = turnsOf(steps);
+    if (active.size < 2) return turns.filter((id) => active.has(id));
+    let last = null;
+    const play = () => turns.filter((id, index) => {
+        const repeats = id === turns[(index || turns.length) - 1];
+        if (!active.has(id) || (id === last && !repeats)) return false;
+        last = id;
+        return true;
+    });
+    play();
+    return play();
+}
+
+// One round with every playlist, then without those that can be outside their schedule.
+export function sequenceRounds(steps, playlists) {
+    const used = playlists.filter((playlist) => playlist.enabled && steps.some((step) => step.playlist_id === playlist.id));
+    const ids = (items) => items.map((playlist) => playlist.id);
+    const scheduled = ids(used.filter((playlist) => playlist.scheduled));
+    const inactive = scheduled.length === 2 ? [[], [scheduled[0]], [scheduled[1]], scheduled] : scheduled.length ? [[], scheduled] : [[]];
+    return inactive.map((without) => ({
+        without,
+        turns: roundOf(steps, new Set(ids(used).filter((id) => !without.includes(id)))),
+    }));
+}
+
 // Playlists whose oldest sweeper is due again before the repeat rule allows it.
 function tooSmall(turns, tracks, gap) {
     const total = [...new Set(turns)].reduce((sum, id) => sum + tracks(id), 0);
@@ -32,14 +59,14 @@ function tooSmall(turns, tracks, gap) {
     });
 }
 
-// Outside their time slots scheduled playlists are skipped, which brings the others closer together.
+// Without the playlists outside their schedule the others come closer together.
 export function sequenceWarnings(steps, playlists, gap) {
-    const byId = new Map(playlists.map((playlist) => [playlist.id, playlist]));
-    const tracks = (id) => byId.get(id)?.tracks ?? 0;
-    const known = turnsOf(steps).filter((id) => byId.get(id)?.enabled && Number.isInteger(byId.get(id)?.tracks));
-    const always = known.filter((id) => !byId.get(id).scheduled);
+    const known = playlists.filter((playlist) => Number.isInteger(playlist.tracks));
+    const byId = new Map(known.map((playlist) => [playlist.id, playlist.tracks]));
+    const tracks = (id) => byId.get(id) ?? 0;
+    const rounds = sequenceRounds(steps, known).map((round) => round.turns);
     return {
-        empty: [...new Set(known)].filter((id) => tracks(id) === 0),
-        tooSmall: [...new Set([...tooSmall(known, tracks, gap), ...tooSmall(always, tracks, gap)])],
+        empty: [...new Set(rounds[0])].filter((id) => tracks(id) === 0),
+        tooSmall: [...new Set(rounds.flatMap((turns) => tooSmall(turns, tracks, gap)))],
     };
 }

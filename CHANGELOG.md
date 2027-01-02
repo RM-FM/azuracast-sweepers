@@ -7,6 +7,8 @@
 - **Sweeper sequence:** let the playlists of a sweeper pool take turns, for example two
   sweepers from one playlist, then one from another. Schedules, spacing and repeat
   protection still apply; if a playlist has no fitting sweeper, another one fills in.
+  Playlists outside their schedule drop out without leaving gaps or catching up later, so
+  morning sweepers can take every second turn.
 - **Automatic updates:** `bin/update.sh` installs the newest release unattended, for
   example from a systemd timer. It never interrupts broadcasting, confirms the version
   AzuraCast reports and says whether broadcasting needs a restart.

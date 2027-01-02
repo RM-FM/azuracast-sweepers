@@ -100,7 +100,16 @@ final readonly class Arranger
         );
 
         $known = [];
-        $usable = function (int $mediaId, ?array $row = null) use ($station, $settings, $timings, &$known): bool {
+        $usable = function (
+            int $mediaId,
+            ?array $row = null
+        ) use (
+            $station,
+            $settings,
+            $timings,
+            $data,
+            &$known
+        ): bool {
             $route = $row === null
                 ? $settings->routeFor(null, false)
                 : $settings->routeFor($row['playlist_id'], $row['request_id'] !== null);
@@ -108,7 +117,10 @@ final readonly class Arranger
             if ($route->playlistIds !== [] && $routeActive === []) {
                 return false;
             }
-            $routeJingles = $this->media->jingles($station, $routeActive);
+            $routeJingles = $this->media->jingles(
+                $station,
+                $this->schedule->playable($station, $route, $routeActive, $data)
+            );
             $routeTimings = array_intersect_key(
                 $timings,
                 array_flip(array_map(static fn($jingle): int => $jingle->id, $routeJingles))

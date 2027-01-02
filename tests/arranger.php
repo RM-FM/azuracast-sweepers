@@ -70,6 +70,11 @@ namespace Plugin\AzuracastSweepers\Service {
         {
             return [9];
         }
+
+        public function playable(): array
+        {
+            return [9];
+        }
     }
 
     final class Queue

@@ -79,6 +79,9 @@ jobs:
         run: |
           docker run --rm --network host --entrypoint php -v "$PWD:/plugin:ro" "$AZURACAST_IMAGE" \
             /plugin/tests/replacement.php
+      - name: Check time slots against AzuraCast's scheduler
+        run: |
+          docker run --rm --entrypoint php -v "$PWD:/plugin:ro" "$AZURACAST_IMAGE" /plugin/tests/schedule.php
 
   frontend:
     needs: target

@@ -58,7 +58,7 @@ before all tracks were listed, when the sweeper started), `song` and `sweeper`
 `replace_changed`, `replace_timeout`, `replace_busy`, `replace_limit`, or `null`).
 `result` is `played`, `scheduled` (awaiting playback confirmation) or the reason for no
 sweeper: `no_intro`, `intro_zero`, `intro_before_cue`, `no_fit`, `repeat`, `reserved`, `no_sweepers`,
-`off_schedule`, `jingle_follows`, `excluded`, `after_jingle`, `after_sweeper`, `jingle`, `other`,
+`off_schedule`, `jingle_follows`, `playlist_repeat`, `excluded`, `after_jingle`, `after_sweeper`, `jingle`, `other`,
 `live`, `disabled`, `late`, `skipped`, `settings`, `unavailable`, `error` or
 `not_planned`.
 An older `scheduled` entry is shown as Unconfirmed, not Missed: absence of a playback

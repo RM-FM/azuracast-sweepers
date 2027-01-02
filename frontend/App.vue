@@ -751,6 +751,7 @@ const reasons = {
     no_sweepers: "No sweepers ready (empty playlist or not measured yet)",
     off_schedule: "No sweeper playlist scheduled now",
     jingle_follows: "A jingle follows soon",
+    playlist_repeat: "Would have repeated a scheduled playlist after another sweeper was cancelled",
     excluded: "Playlist excluded from sweepers",
     after_jingle: "Too soon after a jingle",
     after_sweeper: "Too soon after a sweeper",
@@ -796,7 +797,7 @@ const unmovedReasons = {
 // Spacing rules and track types skip a sweeper by design; any other reason means a due sweeper could not play.
 const intendedSkips = new Set([
     "jingle", "after_jingle", "after_sweeper", "jingle_follows", "excluded", "other", "live", "disabled", "intro_zero",
-    "off_schedule", "route_cooldown", "route_reserved", "linked_queued", "linked_recent",
+    "off_schedule", "route_cooldown", "route_reserved", "linked_queued", "linked_recent", "playlist_repeat",
 ]);
 
 function status(entry) {
