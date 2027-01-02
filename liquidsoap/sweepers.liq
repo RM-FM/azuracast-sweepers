@@ -588,6 +588,12 @@ def sweepers.arrange() =
     end
 end
 
+# Seconds until the AutoDJ needs its next song; 0 while nothing plays.
+let sweepers.time_left = ref(fun () -> 0.)
+
+# A song that loaded slowly is handed over without a sweeper if less time than this remains.
+let sweepers.planning_reserve = ref(10.)
+
 def sweepers.next_song() =
     sweepers.arrange()
     next = sweepers.original_next_song()
@@ -602,9 +608,11 @@ def sweepers.next_song() =
                 loaded = time() - loading
                 planning = token != "" and m["media_id"] != "" and not sweepers.is_jingle(m) and
                     not list.assoc.mem(token, sweepers.plans())
-                # A song this slow to load means AzuraCast is overloaded; planning would delay it further.
-                if planning and loaded > settings.azuracast.request_timeout() / 2. then
-                    log(label="sweepers", "No sweeper planned for queue #{token}: the song took #{string.float(decimal_places=1, loaded)} s to load")
+                # A song this slow to load means AzuraCast is overloaded; planning must not keep the AutoDJ waiting.
+                slow = loaded > settings.azuracast.request_timeout() / 2.
+                time_left = sweepers.time_left()
+                if planning and slow and time_left() < sweepers.planning_reserve() then
+                    log(label="sweepers", "No sweeper planned for queue #{token}: the song took #{string.float(decimal_places=1, loaded)} s to load and is needed right away")
                     sweepers.notify(detail="slow_song", "release", token)
                 elsif planning then
                     measurements = sweepers.measurements()
@@ -715,6 +723,7 @@ def sweepers.enable_autodj(s) =
         retry_delay=10.,
         sweepers.next_song
     )
+    sweepers.time_left := fun () -> source.remaining(dynamic)
 
 # AzuraCast's Liquidsoap 2.5 runtime has wait_for_next_song, and its fallback takes no track_sensitive.
 %ifdef azuracast.wait_for_next_song

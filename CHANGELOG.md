@@ -19,10 +19,12 @@
   no longer lose their prepared sweeper to the spacing rules.
 - Setup without a terminal no longer changes the Compose override when applying it
   would interrupt broadcasting.
+- A song that loads slowly, for example during AutoCue analysis on a busy server, keeps
+  its sweeper as long as the AutoDJ does not need the song right away.
 
 ### Update notes
 
-- **AzuraCast Broadcast (Liquidsoap) restart: Not required**; the Liquidsoap module and generated configuration are unchanged.
+- **AzuraCast Broadcast (Liquidsoap) restart: Required** to load the updated handling of slowly loading songs.
 
 ## 2.1.4 - 2026-12-30
 

@@ -478,10 +478,14 @@ directory named `azuracast-sweepers-…` in Liquidsoap's temporary directory (`/
 unless `TMPDIR` is set). The copy is removed 30 minutes after its sweeper changes and
 the directory when Liquidsoap stops, so preparing a song never waits for a sweeper
 download. A copy that disappears is loaded again. A sweeper that fails to load is
-retried after 1, 2, 4 … minutes, at most hourly. If a song itself takes longer than half of AzuraCast's
-request timeout (`settings.azuracast.request_timeout`, 20 seconds by default) to load,
-it gets no sweeper so that it is handed over without further delay; the Playback
-Timeline shows this as a missed sweeper.
+retried after 1, 2, 4 … minutes, at most hourly.
+
+A song can take long to load, for example while AutoCue analyzes it on a busy server.
+Songs are fetched well ahead, so it normally still gets its sweeper. Only if loading
+took longer than half of AzuraCast's request timeout
+(`settings.azuracast.request_timeout`, 20 seconds by default) and the AutoDJ needs the
+song within ten seconds, for example at startup or after a short track, is it handed
+over without one; the Playback Timeline shows this as a missed sweeper.
 
 No AutoCue configuration change is needed. Resolved metadata can come from manual
 settings, AzuraCast's built-in AutoCue or an external integration such as Moonbase.

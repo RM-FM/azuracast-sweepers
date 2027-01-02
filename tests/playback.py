@@ -23,7 +23,7 @@ parser.add_argument('--scenario', choices=['normal', 'skip', 'live', 'live-switc
                                           'amplify-off', 'replaygain', 'arrange', 'reverb',
                                           'plan-retry', 'plan-lost-response', 'heartbeat-outage',
                                           'reverb-pending', 'reverb-skip', 'pre-roll', 'pre-roll-lead', 'pre-roll-removed',
-                                          'independent-spacing', 'remote-media', 'slow-song'], default='normal')
+                                          'independent-spacing', 'remote-media', 'slow-song', 'slow-song-ahead'], default='normal')
 parser.add_argument('--runtime', type=Path, required=True)
 args = parser.parse_args()
 plugin = Path(__file__).resolve().parents[1]
@@ -35,6 +35,7 @@ uncached = args.scenario in ('computed-autocue', 'station-autocue')
 autocue = uncached or args.scenario in ('provided-autocue', 'amplify-off', 'replaygain')
 remote = args.scenario == 'remote-media'
 slow_song = args.scenario == 'slow-song'
+slow_ahead = args.scenario == 'slow-song-ahead'
 short_tracks = spacing or autocue or remote or slow_song or args.scenario in ('hot-enable', 'arrange', 'heartbeat-outage')
 warmup_duration = .5 if autocue else .1
 pre_roll = args.scenario in ('pre-roll', 'pre-roll-lead', 'pre-roll-removed')
@@ -102,8 +103,8 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                     token = str(122 + song_requests) if short_tracks else ('123' if song_requests == 1 else '124')
                     jingle = ('jingle_mode="true",' if args.scenario == 'spacing' else 'playlist_id="7",') if spacing and song_requests <= 2 else ''
                     duration = 1.2 if short_tracks else 8
-                    # The first song comes from slow remote storage.
-                    media = 'remote:' if slow_song and token == '123' else ''
+                    # A song comes from slow remote storage: the first one, or the one after it.
+                    media = 'remote:' if (slow_song and token == '123') or (slow_ahead and token == '124') else ''
                     value = {'uri': f'annotate:liq_disable_autocue="true",sq_id="{token}",{jingle}media_id="1",liq_cue_in="0",liq_cue_out="{duration}":{media}{root}/song.wav'}
             elif self.path == '/sweepers/catalog':
                 if not (remote or autocue):
@@ -130,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='sweepers-playback-') as temporary:
                                  duck_duration=4., gain=1., duck_gain=.4467)
                 else:
                     value = dict(token=token, jingle_id=9, revision=live_settings['revision'],
-                                 uri=f'annotate:liq_cue_in="0",liq_cue_out="{0.5 if short_tracks else 2}":{root}/sweeper.wav' if short_tracks or token == '123' else '',
+                                 uri=f'annotate:liq_cue_in="0",liq_cue_out="{0.5 if short_tracks else 2}":{root}/sweeper.wav' if short_tracks or token == '123' or slow_ahead else '',
                                  offset=.1 if short_tracks else (3. if args.scenario in ('skip', 'hot-pending', 'hot-change', 'before-jingle', 'reverb-pending', 'reverb-skip') else 1.),
                                  duck_duration=.3 if short_tracks else 1., gain=1., duck_gain=.4467,
                                  **({'reverb': 1., 'length': 2.} if args.scenario.startswith('reverb') else {}),
@@ -198,7 +199,7 @@ end)
     file.copy(arg, download)
     "tmp:#{{download}}"
 end
-protocol.add("remote", remote_media)''' if remote or slow_song else ''
+protocol.add("remote", remote_media)''' if remote or slow_song or slow_ahead else ''
     if remote:
         remote_protocol += '''
 thread.run(delay=8., fun () -> begin
@@ -209,7 +210,8 @@ end)'''
                'provided-autocue': 'settings.azuracast.compute_autocue := true',
                'amplify-off': 'settings.azuracast.apply_amplify := false',
                'replaygain': 'enable_replaygain_metadata()',
-               'slow-song': 'settings.azuracast.request_timeout := 2.'}.get(args.scenario, '')
+               'slow-song': 'settings.azuracast.request_timeout := 2.',
+               'slow-song-ahead': 'settings.azuracast.request_timeout := 2.\nsweepers.planning_reserve := 2.'}.get(args.scenario, '')
     helper_environment = root / 'helper-environment'
     helper_setup = f'''environment.set("SWEEPERS_STATION", "inherited")
 file.write(perms=0o755, data="#!/bin/sh
@@ -273,6 +275,9 @@ end'''
         mixer_source = 'sweepers.mix(radio)'
         # A cold Liquidsoap cache delays the AutoCue analysis by several seconds.
         shutdown_delay = 18. if remote or uncached else 7.
+        if slow_ahead:
+            # The second song starts after eight seconds, possibly after a late first one.
+            shutdown_delay = 14.
         if spacing or args.scenario == 'hot-enable':
             # Allow for five complete tracks or a late first song after the AutoDJ startup blank.
             shutdown_delay = 12.
@@ -454,6 +459,11 @@ thread.run(delay={shutdown_delay}, {{shutdown()}})
         assert releases.get('123') == 'slow_song', ('Slow song not reported', releases)
         assert 'No sweeper planned for queue 123: the song took' in result.stdout, 'Slow song not logged'
         assert any(e['event'] == 'played' for e in events), 'Later songs must still carry sweepers'
+    elif slow_ahead:
+        assert 'REMOTE_LOAD' in result.stdout, 'The next song did not load slowly'
+        assert 'No sweeper planned' not in result.stdout and 'slow_song' not in releases.values(), \
+            ('A slow song that is not needed yet must be planned', releases)
+        assert {'event': 'played', 'token': '124'} in events, ('The slow song must carry its sweeper', events, starts)
     elif args.scenario == 'independent-spacing':
         played = {e['token'] for e in events if e['event'] == 'played'}
         assert '124' not in played, ('A rule that ignores spacing must still never overlay a jingle', played)
